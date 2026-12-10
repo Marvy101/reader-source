@@ -19,7 +19,7 @@
     "@supabase/supabase-js": "^2.109.0",
     "ai": "^6.0.256",
     "hono": "^4.13.8",
-    "ws": "^8.21.2",
+    "ws": "^8.23.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
