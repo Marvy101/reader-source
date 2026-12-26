@@ -344,3 +344,39 @@ final class WorkspaceModelTests: XCTestCase {
         )
     }
 }
+
+extension WorkspaceModelTests {
+    func testThreadMergeSurvivesRestartWithoutPublishingDrafts() throws {
+        let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let chats = ReaderChatSync(root: directory)
+        chats.use("first")
+        let id = UUID()
+        let first = ReaderAssistantMessage(role: .reader, text: "Question")
+        let local = ReaderAssistantMessage(role: .assistant, text: "Local")
+        let remote = ReaderAssistantMessage(role: .assistant, text: "Remote")
+        func snapshot(_ message: ReaderAssistantMessage) -> ReaderAssistantSessionSnapshot {
+            .init(source: nil, draftQuestion: "unsent", messages: [first, message])
+        }
+        chats.record(id, snapshot(local))
+        chats.record(id, snapshot(remote))
+        let restored = ReaderChatSync(root: directory)
+        restored.use("second")
+        XCTAssertTrue(restored.threads.isEmpty)
+        restored.use("first")
+        let thread = try XCTUnwrap(restored.threads.first)
+        XCTAssertTrue(thread.dirty)
+        XCTAssertEqual(thread.snapshot.draftQuestion, "")
+        XCTAssertEqual(Set(thread.snapshot.messages.map(\.id)), [first.id, local.id, remote.id])
+        XCTAssertEqual(thread.snapshot.messages.count, 3)
+        let model = WorkspaceModel()
+        model.resume(thread)
+        let session = model.assistantSession(for: id)
+        session.draftQuestion = "still typing"
+        model.resume(thread)
+        XCTAssertEqual(session.draftQuestion, "still typing")
+        XCTAssertEqual(model.right.tabs.count, 1)
+        XCTAssertTrue(model.isRightVisible)
+        XCTAssertEqual(model.right.selectedTabID, id)
+    }
+}

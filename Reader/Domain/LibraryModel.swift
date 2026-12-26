@@ -243,8 +243,9 @@ final class LibraryModel {
         try await account.saveLibraryFileOrder(orderedFileIDs)
     }
 
-    func synchronizeLibraries(using account: ReaderAccountModel) async {
-        guard !usesLibraryPreview, !isRefreshingLibraries else { return }
+    @discardableResult
+    func synchronizeLibraries(using account: ReaderAccountModel) async -> Bool {
+        guard !usesLibraryPreview, !isRefreshingLibraries else { return false }
         isRefreshingLibraries = true
         defer { isRefreshingLibraries = false }
         do {
@@ -262,8 +263,9 @@ final class LibraryModel {
             {
                 self.selectedLibraryID = nil
             }
+            return true
         } catch {
-            // Library organization is optional UI state. Local reading stays available offline.
+            return false
         }
     }
 
@@ -286,8 +288,9 @@ final class LibraryModel {
             }
         }
         let orderedBooks = orderedFingerprints.compactMap { booksByFingerprint[$0] }
-        let orderedBookIDs = Set(orderedBooks.map(\.id))
-        books = orderedBooks + books.filter { !orderedBookIDs.contains($0.id) }
+        var orderedBookIDs = Set<UUID>()
+        let uniqueBooks = orderedBooks.filter { orderedBookIDs.insert($0.id).inserted }
+        books = uniqueBooks + books.filter { !orderedBookIDs.contains($0.id) }
         try? store?.saveBookOrder(books.map(\.id))
     }
 
@@ -341,7 +344,8 @@ final class LibraryModel {
     private func performCloudReconciliation(
         using account: ReaderAccountModel
     ) async {
-        await synchronizeLibraries(using: account)
+        // Don't extract text or start two requests per book during an outage.
+        guard await synchronizeLibraries(using: account) else { return }
         let syncableBooks = books.filter { $0.publication != nil }
         guard !syncableBooks.isEmpty else {
             lastCloudSyncAt = .now

@@ -217,8 +217,6 @@ enum EPUBPublicationLoader {
             let resolved = URL(
                 string: href,
                 relativeTo: navigationURL
-                    .deletingLastPathComponent()
-                    .appending(path: "", directoryHint: .isDirectory)
             )?.absoluteURL
         else {
             return nil

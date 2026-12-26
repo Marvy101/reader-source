@@ -60,6 +60,14 @@ final class ReaderAssistantSession {
         knowledgePreparationTask?.cancel()
     }
 
+    func receive(_ incoming: ReaderAssistantSessionSnapshot) {
+        guard !isAnswering else { return }
+        suppressPersistence = true
+        defer { suppressPersistence = false }
+        messages = incoming.merging(snapshot).messages
+        generatedTitle = incoming.generatedTitle ?? generatedTitle
+    }
+
     var snapshot: ReaderAssistantSessionSnapshot {
         ReaderAssistantSessionSnapshot(
             source: source,
