@@ -200,6 +200,38 @@ final class WorkspaceModel {
         return tab.id
     }
 
+    @ObservationIgnored var onChatChanged: ((UUID, ReaderAssistantSessionSnapshot) -> Void)?
+
+    func closeChats() {
+        for paneID in WorkspacePaneID.allCases {
+            for tab in pane(paneID).tabs where tab.kind == .chat {
+                close(tab.id, in: paneID)
+            }
+        }
+    }
+
+    func resume(_ chat: SyncedChat) {
+        for paneID in [WorkspacePaneID.main, .right, .bottom] {
+            if pane(paneID).tabs.contains(where: { $0.id == chat.id }) {
+                if paneID == .right { isRightVisible = true }
+                if paneID == .bottom { isBottomVisible = true }
+                select(chat.id, in: paneID)
+                assistantSessions[chat.id]?.receive(chat.snapshot)
+                return
+            }
+        }
+        let session = ReaderAssistantSession(snapshot: chat.snapshot)
+        session.onConversationCompleted = onConversationCompleted
+        attachPersistence(to: session, tabID: chat.id)
+        assistantSessions[chat.id] = session
+        add(WorkspaceTab(id: chat.id, kind: .chat, title: session.title), to: .right)
+    }
+
+    func receive(_ chats: [SyncedChat]) {
+        for chat in chats { assistantSessions[chat.id]?.receive(chat.snapshot) }
+        persist()
+    }
+
     func openChat(in paneID: WorkspacePaneID) {
         let tab = WorkspaceTab(kind: .chat, title: "chat")
         let session = ReaderAssistantSession()
@@ -433,7 +465,12 @@ final class WorkspaceModel {
         to session: ReaderAssistantSession,
         tabID: UUID
     ) {
-        session.onStateChanged = { [weak self] in self?.persist() }
+        session.onStateChanged = { [weak self, weak session] in
+            self?.persist()
+            if let session, self?.assistantSessions[tabID] === session {
+                self?.onChatChanged?(tabID, session.snapshot)
+            }
+        }
         session.onTitleChanged = { [weak self] title in
             self?.rename(tabID, to: title)
         }

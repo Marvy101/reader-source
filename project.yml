@@ -38,16 +38,70 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: "$(READER_LOCAL_BUNDLE_IDENTIFIER)"
         PRODUCT_MODULE_NAME: Reader
         PRODUCT_NAME: "$(READER_LOCAL_PRODUCT_NAME)"
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: "$(READER_LOCAL_DISPLAY_NAME)"
-        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.books
-        INFOPLIST_KEY_ReaderBackendURL: "$(READER_BACKEND_URL)"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: Reader/Info.plist
         READER_BACKEND_URL: http://127.0.0.1:3000
         MARKETING_VERSION: 0.1.0
         CURRENT_PROJECT_VERSION: 1
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_ENTITLEMENTS: Reader/Reader.entitlements
         ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+
+  ReaderPhone:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - ReaderPhone
+      - Reader/DesignSystem/QuietReaderDesign.swift
+      - Reader/DesignSystem/QuietReaderAccountMark.swift
+      - Reader/AI/HighlightQuestion/ReaderAssistantSession.swift
+      - Reader/Resources/Assets.xcassets
+      - Reader/Networking
+      - Reader/Auth
+      - Reader/Domain/ReaderConversation.swift
+      - Reader/Domain/Book.swift
+      - Reader/Domain/QuietAccountMark.swift
+      - Reader/Formats/Web/XHTMLTextExtractor.swift
+      - Reader/Formats/Web/PlainTextPublication.swift
+      - Reader/Formats/Web/EPUBContinuousDocumentBuilder.swift
+      - Reader/ReaderCore/PublicationImportError.swift
+      - Reader/ReaderCore/ReadingTypes.swift
+      - Reader/ReaderCore/ReaderTextIndex.swift
+      - Reader/ReaderCore/FileFingerprint.swift
+      - Reader/Formats/EPUB
+      - Reader/Domain/ReaderLibraryOrganization.swift
+      - Reader/Domain/ReaderCatalog.swift
+      - Reader/AI/HighlightQuestion/HighlightQuestionModels.swift
+    dependencies:
+      - package: ZIPFoundation
+    info:
+      path: ReaderPhone/Info.plist
+      properties:
+        CFBundleDisplayName: "$(READER_LOCAL_DISPLAY_NAME)"
+        ReaderBackendURL: "$(READER_BACKEND_URL)"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.reader.phone
+        READER_LOCAL_DISPLAY_NAME: Reader
+        READER_BACKEND_URL: http://127.0.0.1:3000
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
+
+  ReaderPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources: [ReaderPhoneTests]
+    dependencies:
+      - target: ReaderPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.reader.phone.tests
+        GENERATE_INFOPLIST_FILE: YES
 
   ReaderTests:
     type: bundle.unit-test
@@ -65,6 +119,12 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
 
 schemes:
+  ReaderPhone:
+    build:
+      targets:
+        ReaderPhone: all
+    test:
+      targets: [ReaderPhoneTests]
   Reader:
     build:
       targets:

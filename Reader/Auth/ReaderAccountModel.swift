@@ -5,7 +5,41 @@ import Observation
 @MainActor
 @Observable
 final class ReaderAccountModel {
-    private(set) var session: ReaderAuthSession?
+    let chats = ReaderChatSync()
+    private(set) var session: ReaderAuthSession? {
+        didSet { chats.use(session?.user.id) }
+    }
+
+    var chatTransport: (any ChatTransport)? { backend as? any ChatTransport }
+
+    func chatRequest<T>(_ owner: String, _ request: (String) async throws -> T) async throws -> T {
+        try await authenticatedRequest { token in
+            try Task.checkCancellation()
+            guard session?.user.id == owner else { throw CancellationError() }
+            return try await request(token)
+        }
+    }
+
+    @ObservationIgnored private var chatUpload: Task<Void, Never>?
+
+    private func scheduleChatUpload() {
+        chatUpload?.cancel()
+        chatUpload = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+            guard let self else { return }
+            self.chatUpload = nil
+            await self.chats.sync(using: self)
+        }
+    }
+
+    func followChats() async {
+        guard let owner = session?.user.id, chatTransport != nil else { return }
+        while !Task.isCancelled && session?.user.id == owner {
+            await chats.sync(using: self)
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+        }
+    }
+
     private(set) var isAuthenticating = false
     var errorMessage: String?
     var noticeMessage: String?
@@ -16,6 +50,10 @@ final class ReaderAccountModel {
     private let defaults: UserDefaults
     private let deviceID: UUID
     private let onlineRequestDisabledMessage: String?
+    private let performsCredentialIOOffMain: Bool
+    private var credentialRevision = 0
+    private var pendingCredentialWrite: Task<Void, Never>?
+    private var inFlightRefresh: (id: UUID, task: Task<ReaderAuthSession, Error>)?
     private var pendingName: String?
     private var preparedBookKeys: Set<String> = []
     private var bookPreparationTasks: [String: Task<Void, Error>] = [:]
@@ -26,7 +64,8 @@ final class ReaderAccountModel {
         backend: any ReaderBackendServicing,
         credentialStore: any ReaderCredentialStoring,
         defaults: UserDefaults = .standard,
-        onlineRequestDisabledMessage: String? = nil
+        onlineRequestDisabledMessage: String? = nil,
+        performsCredentialIOOffMain: Bool = false
     ) {
         self.backend = backend
         self.credentialStore = credentialStore
@@ -43,19 +82,42 @@ final class ReaderAccountModel {
             defaults.set(deviceID.uuidString, forKey: deviceIDKey)
         }
         self.onlineRequestDisabledMessage = onlineRequestDisabledMessage
-        let loadedSession = try? credentialStore.load()
+        self.performsCredentialIOOffMain = performsCredentialIOOffMain
+        let loadedSession = performsCredentialIOOffMain
+            ? nil
+            : try? credentialStore.load()
         session = loadedSession
+        chats.use(loadedSession?.user.id)
         let identity = loadedSession?.user.id ?? loadedSession?.user.email ?? "reader"
         displayName = defaults.string(forKey: "reader-profile-name-\(identity)")
             ?? loadedSession?.user.email?.split(separator: "@").first.map(String.init)
             ?? "reader"
+        chats.onEdit = { [weak self] in self?.scheduleChatUpload() }
     }
 
     static func live() -> ReaderAccountModel {
-        ReaderAccountModel(
+        let account = ReaderAccountModel(
             backend: ReaderBackendClient.live(),
-            credentialStore: KeychainReaderCredentialStore()
+            credentialStore: KeychainReaderCredentialStore(),
+            performsCredentialIOOffMain: true
         )
+        Task { await account.restoreStoredSession() }
+        return account
+    }
+
+    func restoreStoredSession() async {
+        guard performsCredentialIOOffMain, session == nil else { return }
+        let revision = credentialRevision
+        let credentialStore = credentialStore
+        let loadedSession = try? await Task.detached(priority: .userInitiated) {
+            try credentialStore.load()
+        }.value
+        guard
+            revision == credentialRevision,
+            session == nil,
+            let loadedSession
+        else { return }
+        installSession(loadedSession)
     }
 
     var isAuthenticated: Bool {
@@ -92,7 +154,7 @@ final class ReaderAccountModel {
         do {
             let result = try await backend.signUp(email: email, password: password)
             if let session = result.session {
-                try setSession(session)
+                try await setSession(session)
             } else if result.requiresEmailConfirmation {
                 noticeMessage = "Check your email to confirm the account, then sign in."
             }
@@ -104,6 +166,10 @@ final class ReaderAccountModel {
     }
 
     func signOut() {
+        credentialRevision += 1
+        inFlightRefresh?.task.cancel()
+        inFlightRefresh = nil
+        chatUpload?.cancel()
         session = nil
         preparedBookKeys = []
         bookPreparationTasks.values.forEach { $0.cancel() }
@@ -111,7 +177,17 @@ final class ReaderAccountModel {
         syncedFileKeys = []
         fileSyncTasks.values.forEach { $0.cancel() }
         fileSyncTasks = [:]
-        try? credentialStore.remove()
+        if performsCredentialIOOffMain {
+            let credentialStore = credentialStore
+            // A pending save must finish before sign-out removes the session.
+            let previousWrite = pendingCredentialWrite
+            pendingCredentialWrite = Task.detached(priority: .utility) {
+                await previousWrite?.value
+                try? credentialStore.remove()
+            }
+        } else {
+            try? credentialStore.remove()
+        }
         clearFeedback()
     }
 
@@ -475,7 +551,7 @@ final class ReaderAccountModel {
         }
     }
 
-    private func authenticatedRequest<Value: Sendable>(
+    private func authenticatedRequest<Value>(
         _ request: (String) async throws -> Value
     ) async throws -> Value {
         let accessToken = try await validAccessToken()
@@ -513,7 +589,7 @@ final class ReaderAccountModel {
         noticeMessage = nil
 
         do {
-            try setSession(try await operation())
+            try await setSession(try await operation())
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -542,26 +618,67 @@ final class ReaderAccountModel {
     }
 
     private func refresh() async throws -> ReaderAuthSession {
+        if let inFlightRefresh {
+            let refreshed = try await inFlightRefresh.task.value
+            guard session?.refreshToken == refreshed.refreshToken else {
+                throw CancellationError()
+            }
+            return refreshed
+        }
         guard let refreshToken = session?.refreshToken else {
             throw ReaderBackendError.server(
                 code: "unauthorized",
                 message: "Sign in to continue."
             )
         }
-        do {
-            let refreshed = try await backend.refreshSession(
-                refreshToken: refreshToken
-            )
-            try setSession(refreshed)
-            return refreshed
-        } catch {
-            signOut()
-            throw error
+        let revision = credentialRevision
+        let refreshID = UUID()
+        let task = Task { @MainActor in
+            do {
+                let refreshed = try await backend.refreshSession(
+                    refreshToken: refreshToken
+                )
+                guard revision == credentialRevision else {
+                    throw CancellationError()
+                }
+                try await setSession(refreshed)
+                return refreshed
+            } catch let error as ReaderBackendError where error.isInvalidRefreshToken {
+                if revision == credentialRevision {
+                    signOut()
+                }
+                throw error
+            }
         }
+        inFlightRefresh = (refreshID, task)
+        defer {
+            if inFlightRefresh?.id == refreshID {
+                inFlightRefresh = nil
+            }
+        }
+        let refreshed = try await task.value
+        guard session?.refreshToken == refreshed.refreshToken else {
+            throw CancellationError()
+        }
+        return refreshed
     }
 
-    private func setSession(_ session: ReaderAuthSession) throws {
-        try credentialStore.save(session)
+    private func setSession(_ session: ReaderAuthSession) async throws {
+        credentialRevision += 1
+        if performsCredentialIOOffMain {
+            let credentialStore = credentialStore
+            let previousWrite = pendingCredentialWrite
+            pendingCredentialWrite = Task.detached(priority: .utility) {
+                await previousWrite?.value
+                try? credentialStore.save(session)
+            }
+        } else {
+            try credentialStore.save(session)
+        }
+        installSession(session)
+    }
+
+    private func installSession(_ session: ReaderAuthSession) {
         self.session = session
         let identity = session.user.id
         if let pendingName, !pendingName.isEmpty {
