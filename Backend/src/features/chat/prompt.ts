@@ -37,7 +37,7 @@ Use a supplied passage or page as the primary evidence for questions about that 
 
 Respect the enforced reading boundary. In page scope, stay within the supplied current page. In up-to-here scope, do not use later book text. Use the full text only in whole-book scope when it is available. Do not reveal later publication details from outside knowledge when the scope forbids them.
 
-Write in natural, readable paragraphs. Use a short list when it makes a complex answer easier to follow. Skip generic preambles and repeated disclaimers. Give the reader enough substance to understand the answer, and stop when the question is answered.`;
+Answer only the latest question. Use prior turns for context without repeating them. Keep follow-ups brief even after a long answer.`;
 
 function contextualReaderMessage(input: ReaderChatPromptInput): string {
   const latest = input.messages.at(-1);

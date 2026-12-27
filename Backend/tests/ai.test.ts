@@ -32,6 +32,9 @@ describe("Reader AI service", () => {
     });
 
     expect(response).toEqual({ model: defaultAiModel, result: streamResult });
+    const system = vi.mocked(streamText).mock.calls[0]?.[0].system;
+    expect(system).toContain("one or two short sentences");
+    expect(system).toContain("Follow explicit length and format requests");
     expect(streamText).toHaveBeenCalledWith(
       expect.objectContaining({
         model: expect.objectContaining({
@@ -63,6 +66,9 @@ describe("Reader AI service", () => {
       sourceText: "We are what we repeatedly do.",
     });
 
+    const system = vi.mocked(generateText).mock.calls[0]?.[0].system;
+    expect(system).toContain("one or two short sentences");
+    expect(system).toContain("Follow explicit length and format requests");
     expect(generateText).toHaveBeenCalledWith(
       expect.objectContaining({
         model: expect.objectContaining({
