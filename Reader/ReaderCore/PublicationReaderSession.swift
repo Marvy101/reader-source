@@ -62,6 +62,7 @@ final class PublicationReaderSession {
         let storedPreferences = try store?.loadDevicePreferences(publicationID: book.id)
         textScale = storedPreferences?.scale ?? 1
         lastPersistedLocator = storedState?.locator
+        hasRecordedOpen = storedState?.locator != nil
 
         resolvedBackend.adapter.onResourceIndexChanged = { [weak self] index in
             self?.resourceIndex = index

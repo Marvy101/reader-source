@@ -312,3 +312,29 @@ extension LibraryTests {
         XCTAssertEqual(restored.volume?.fingerprint, book.fingerprint)
     }
 }
+
+extension LibraryTests {
+    func testHandoffAcrossDuplicateImportsHonorsNewerBackwardMove() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "Story.txt")
+        try String(repeating: "Story ", count: 100).write(to: source, atomically: true, encoding: .utf8)
+        let library = guest(root)
+        await library.add(source)
+        let book = try XCTUnwrap(library.volume)
+        library.record(book, resource: "text", position: 410, fraction: 0.7, progress: 0.7)
+        let local = try XCTUnwrap(library.places[book.id])
+        let macID = UUID()
+        let back = ReaderLocator(publicationFingerprint: book.fingerprint, resourceID: "text",
+                                 position: 52, progression: 0.09)
+        let date = local.updatedAt.addingTimeInterval(1)
+        let mac = ReaderCloudReadingState(fileID: macID, locator: back, progress: 0.09,
+                                          lastOpenedAt: date, updatedAt: date)
+        XCTAssertTrue(library.mergePositions([mac, local]))
+        XCTAssertEqual(library.places[book.id]?.locator, back)
+        XCTAssertEqual(library.resumeRevision, 1)
+        XCTAssertFalse(library.mergePositions([mac, local]))
+        XCTAssertEqual(library.resumeRevision, 1)
+    }
+}

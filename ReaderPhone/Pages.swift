@@ -13,6 +13,7 @@ struct Pages: View {
     @State private var seeingMarks = false
     @State private var chatting = false
     @State private var prompt: HighlightQuestionDraft?
+    @State private var rotationFailed = false
     @State private var missingSelection = false
     @State private var jumpID = UUID()
     @State private var index: Int
@@ -48,6 +49,12 @@ struct Pages: View {
                 Text(book.file.title).font(QuietReaderTypography.content(size: 15, weight: .medium)).lineLimit(1)
                 Spacer(minLength: 0)
                 if height == .compact { navigation }
+                Button {
+                    BookOrientation.set(height == .compact ? .portrait : .landscape) { rotationFailed = true }
+                } label: {
+                    Image(systemName: "rotate.right")
+                        .frame(width: 36, height: 44)
+                }.accessibilityLabel(height == .compact ? "Read in portrait" : "Read in landscape")
                 Button { Task { await capture(asking: false) } } label: {
                     Image(systemName: "highlighter").frame(width: 36, height: 44)
                 }.accessibilityLabel("Highlight selection")
@@ -55,6 +62,7 @@ struct Pages: View {
                     Image(systemName: "bubble.left").frame(width: 36, height: 44)
                 }.accessibilityLabel("Ask Reader")
                 Menu {
+                    Button("Automatic rotation") { BookOrientation.set(.allButUpsideDown) }
                     Button("Find in book") { finding = true }
                     Button("Kept passages") { seeingMarks = true }
                     if !book.file.pdf {
@@ -96,6 +104,23 @@ struct Pages: View {
                 record(0, 0)
             }
         }
+        .onChange(of: library.resumeRevision) {
+            guard let place = library.places[book.id]?.locator else { return }
+            if let epub = book.epub {
+                guard let section = epub.spine.firstIndex(where: { $0.id == place.resourceID }) else { return }
+                index = section
+            } else if book.file.pdf {
+                guard let page = Int(place.resourceID.dropFirst(5)), (0..<count).contains(page) else { return }
+                index = page
+                return
+            }
+            offset = place.position
+            jumpID = UUID()
+        }
+        .onChange(of: index) { installSelectionActions() }
+        .onAppear { installSelectionActions() }
+        .onDisappear { surface.onSelection = nil }
+        .alert("Could not rotate this book", isPresented: $rotationFailed) { Button("OK") {} }
         .alert("Select a passage first", isPresented: $missingSelection) {
             Button("OK") {}
         } message: { Text("Press and hold a word, drag the selection handles, then tap the highlighter.") }
@@ -166,6 +191,10 @@ struct Pages: View {
     private var currentMarks: [ReaderAnnotation] {
         let id = book.epub?.spine[index].id ?? (book.file.pdf ? "page-\(index)" : "text")
         return bookMarks.filter { $0.locator.resourceID == id }
+    }
+
+    private func installSelectionActions() {
+        surface.onSelection = { asking in Task { await capture(asking: asking) } }
     }
 
     private func capture(asking: Bool) async {
@@ -241,6 +270,7 @@ private struct FixedPage: UIViewRepresentable {
 
     func makeUIView(context: Context) -> PhonePDFView {
         let view = PhonePDFView()
+        view.surface = surface
         surface.pdf = view
         view.displayMode = .singlePage
         view.backgroundColor = UIColor(QuietReaderColor.paper)
@@ -302,7 +332,8 @@ private struct Chapter: UIViewRepresentable {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = PhoneTextView(frame: .zero, configuration: config)
+        view.surface = surface
         view.navigationDelegate = context.coordinator
         view.scrollView.delegate = context.coordinator
         view.scrollView.contentInsetAdjustmentBehavior = .never

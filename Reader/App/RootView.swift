@@ -90,8 +90,9 @@ struct RootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            reconcileCloudLibrary()
+            guard account.isAuthenticated else { return }
+            Task { await model.synchronizeReadingStates(using: account) }
+            if phase == .active { reconcileCloudLibrary() }
         }
         .onAppear {
             model.onBookImported = { book in
@@ -160,6 +161,15 @@ struct RootView: View {
             workspace.receive(chats)
         }
         .task(id: account.session?.user.id) { await account.followChats() }
+        .task(id: account.session?.user.id) {
+            guard account.isAuthenticated else { return }
+            while !Task.isCancelled {
+                if scenePhase == .active {
+                    await model.synchronizeReadingStates(using: account, pullOnly: true)
+                }
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            }
+        }
         .task(id: account.session?.user.id) {
             guard account.isAuthenticated else { return }
             await model.reconcileCloudLibrary(using: account)

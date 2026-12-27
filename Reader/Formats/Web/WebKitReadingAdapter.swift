@@ -313,6 +313,8 @@ final class WebKitReadingAdapter: NSObject, ReadingAdapter, WKNavigationDelegate
     }
 
     func currentLocator() async -> ReaderLocator {
+        // The page is still loading. Do not replace a restored offset with zero.
+        if let pendingLocator { return pendingLocator }
         let payload = await evaluateString(
             "window.ReaderRuntime ? window.ReaderRuntime.currentLocationJSON() : null"
         )

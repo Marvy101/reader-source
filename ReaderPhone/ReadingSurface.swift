@@ -3,6 +3,21 @@ import SwiftUI
 import WebKit
 
 @MainActor final class ReadingSurface {
+    var onSelection: ((Bool) -> Void)?
+
+    func addActions(to builder: any UIMenuBuilder) {
+        guard builder.system == .context, let onSelection else { return }
+        let menu = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Highlight", image: UIImage(systemName: "highlighter")) { _ in onSelection(false) },
+            UIAction(title: "Ask Reader", image: UIImage(systemName: "bubble.left")) { _ in onSelection(true) }
+        ])
+        if builder.menu(for: .standardEdit) != nil {
+            builder.insertSibling(menu, beforeMenu: .standardEdit)
+        } else {
+            builder.insertChild(menu, atStartOfMenu: .root)
+        }
+    }
+
     weak var pdf: PDFView?
     weak var web: WKWebView?
 
@@ -96,6 +111,13 @@ import WebKit
 }
 
 final class PhonePDFView: PDFView {
+    weak var surface: ReadingSurface?
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        if currentSelection?.string?.isEmpty == false { surface?.addActions(to: builder) }
+    }
+
     private var lastSize = CGSize.zero
     private var rendered: [ReaderAnnotation] = []
     private var overlays: [PDFAnnotation] = []
@@ -141,5 +163,42 @@ final class PhonePDFView: PDFView {
         maxScaleFactor = max(5, scale * 4)
         scaleFactor = scale
         go(to: CGRect(x: rect.minX, y: rect.maxY - 1, width: 1, height: 1), on: page)
+    }
+}
+
+@MainActor
+final class BookOrientation: NSObject, UIApplicationDelegate {
+    static var mask: UIInterfaceOrientationMask = .allButUpsideDown
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.mask
+    }
+
+    static func set(_ requested: UIInterfaceOrientationMask, failure: @escaping @MainActor () -> Void = {}) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }) else {
+            mask = .allButUpsideDown
+            return
+        }
+        mask = requested
+        var controller = scene.keyWindow?.rootViewController
+        while let current = controller {
+            current.setNeedsUpdateOfSupportedInterfaceOrientations()
+            controller = current.presentedViewController
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: requested)) { _ in
+            guard mask == requested else { return }
+            mask = .allButUpsideDown
+            failure()
+        }
+    }
+}
+
+final class PhoneTextView: WKWebView {
+    weak var surface: ReadingSurface?
+
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        surface?.addActions(to: builder)
     }
 }

@@ -39,6 +39,7 @@ final class Library {
     var destination: ReaderLocator?
     private var pending: Set<UUID> = []
     private var uploads: Set<UUID> = []
+    private var refreshRequested = false
     private var debounce: Task<Void, Never>?
     var busy = false
     private(set) var syncing = false
@@ -108,10 +109,68 @@ final class Library {
         restore()
     }
 
+    // Pull only checkpoints during a reading session. Library and annotation
+    // refreshes can take longer, especially when importing a new book.
+    func refreshPositions() async {
+        guard session != nil, !busy else { return }
+        guard !syncing else {
+            if !pending.isEmpty { refreshRequested = true }
+            return
+        }
+        syncing = true
+        defer { finishSync() }
+        do { try await exchangePositions() }
+        catch { /* Keep pending edits on disk for the next foreground tick. */ }
+    }
+
+    private func finishSync() {
+        syncing = false
+        if refreshRequested {
+            refreshRequested = false
+            Task { await refreshPositions() }
+        }
+    }
+
+    private func exchangePositions() async throws {
+        let changes = pending.subtracting(uploads).compactMap { places[$0] }
+        let owner = session?.user.id
+        let remote = try await account.syncReadingStates(changes)
+        guard owner == session?.user.id else { throw CancellationError() }
+        var changed = false
+        for sent in changes where places[sent.fileID] == sent {
+            pending.remove(sent.fileID)
+            changed = true
+        }
+        if mergePositions(remote) { changed = true }
+        if changed { try save() }
+    }
+
+    @discardableResult
+    func mergePositions(_ remote: [ReaderCloudReadingState]) -> Bool {
+        var changed = false
+        // A Mac import and a phone import can share a digest but have different file IDs.
+        let editions = files.reduce(into: [String: UUID]()) { result, file in
+            if let digest = file.sha256, !digest.isEmpty { result[digest] = file.id }
+        }
+        for item in remote {
+            let digest = item.locator.publicationFingerprint
+            let id = volume?.fingerprint == digest ? volume?.id : editions[digest]
+            let targets = Set([item.fileID, id ?? item.fileID])
+            for target in targets where item.updatedAt > (places[target]?.updatedAt ?? .distantPast) {
+                if volume?.id == target && places[target]?.locator != item.locator { resumeRevision += 1 }
+                places[target] = ReaderCloudReadingState(fileID: target, locator: item.locator,
+                    progress: item.progress, lastOpenedAt: item.lastOpenedAt, updatedAt: item.updatedAt)
+                pending.remove(target)
+                changed = true
+            }
+        }
+        return changed
+    }
+
     func sync() async {
         guard session != nil, !busy, !syncing else { return }
         syncing = true
-        defer { syncing = false }
+        defer { finishSync() }
         do {
             let queued = files.filter { uploads.contains($0.id) }
             for file in queued {
@@ -143,21 +202,9 @@ final class Library {
             }
             files = (files.filter { uploads.contains($0.id) } + available).uniqueEditions(places: places)
             try save()
-            repeat {
-                let changes = pending.subtracting(uploads).compactMap { places[$0] }
-                let remote = try await account.syncReadingStates(changes)
-                for sent in changes where places[sent.fileID] == sent {
-                    pending.remove(sent.fileID)
-                }
-                for item in remote where item.updatedAt > (places[item.fileID]?.updatedAt ?? .distantPast) {
-                    places[item.fileID] = item
-                    if volume?.id == item.fileID { resumeRevision += 1 }
-                    pending.remove(item.fileID)
-                }
-                files = (files.filter { uploads.contains($0.id) } + available).uniqueEditions(places: places)
-                try save()
-                if changes.isEmpty { break }
-            } while !pending.isEmpty
+            try await exchangePositions()
+            files = (files.filter { uploads.contains($0.id) } + available).uniqueEditions(places: places)
+            try save()
             let changes = notebook.highlights.filter { notebook.dirty.contains($0.id) }
             let incoming = try await account.syncAnnotations(changes)
             notebook.merge(incoming, acknowledging: changes)
@@ -214,8 +261,8 @@ final class Library {
         do { try save() } catch { self.error = error.localizedDescription }
         debounce?.cancel()
         debounce = Task {
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { await sync() }
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { await refreshPositions() }
         }
     }
 }

@@ -66,6 +66,7 @@ final class LibraryModel {
     private var usesLibraryPreview = false
     @ObservationIgnored private var knowledgeCache: [UUID: ReaderBookKnowledgeSnapshot] = [:]
     @ObservationIgnored private var resumeSentenceCache: ResumeSentenceCache?
+    @ObservationIgnored private var readingStateUploadRequested = false
     @ObservationIgnored private var readingStateSyncTask: Task<Void, Never>?
     @ObservationIgnored var onBookKnowledgeAvailable: ((ReaderBookKnowledgeSnapshot) -> Void)?
     @ObservationIgnored var onBookImported: ((Book) -> Void)?
@@ -416,18 +417,24 @@ final class LibraryModel {
         }
     }
 
-    func synchronizeReadingStates(using account: ReaderAccountModel) async {
-        guard
-            !usesLibraryPreview,
-            !isSyncingReadingStates,
-            let store,
-            account.isAuthenticated
-        else { return }
+    func synchronizeReadingStates(using account: ReaderAccountModel, pullOnly: Bool = false) async {
+        guard !usesLibraryPreview, let store, account.isAuthenticated else { return }
+        if isSyncingReadingStates {
+            if !pullOnly { readingStateUploadRequested = true }
+            return
+        }
         isSyncingReadingStates = true
-        defer { isSyncingReadingStates = false }
+        defer {
+            isSyncingReadingStates = false
+            if readingStateUploadRequested {
+                readingStateUploadRequested = false
+                scheduleReadingStateSynchronization(using: account)
+            }
+        }
 
         do {
-            let localRecords = try store.loadAllReadingRecords()
+            let owner = account.session?.user.id
+            let localRecords = pullOnly ? [] : try store.loadAllReadingRecords()
             let localStates = localRecords.compactMap { record -> ReaderCloudReadingState? in
                 guard
                     let locator = record.state.locator,
@@ -443,8 +450,11 @@ final class LibraryModel {
                 )
             }
             let remoteStates = try await account.syncReadingStates(localStates)
+            guard owner == account.session?.user.id else { return }
             let remoteRecords = remoteStates.compactMap { state -> StoredReadingRecord? in
-                guard let publicationID = localPublicationID(for: state.fileID) else {
+                guard let publicationID = localPublicationID(for: state.fileID) ?? books.first(where: {
+                    $0.publication?.fingerprint == state.locator.publicationFingerprint
+                })?.id else {
                     return nil
                 }
                 return StoredReadingRecord(
@@ -457,7 +467,9 @@ final class LibraryModel {
                     )
                 )
             }
-            let applied = try store.mergeSyncedReadingRecords(remoteRecords)
+            let latest = Dictionary(remoteRecords.map { ($0.publicationID, $0) },
+                                    uniquingKeysWith: { $0.state.updatedAt > $1.state.updatedAt ? $0 : $1 })
+            let applied = try store.mergeSyncedReadingRecords(Array(latest.values))
             for record in applied {
                 updateProgress(record.state.progress, for: record.publicationID)
                 readerSessions[record.publicationID]?.session?
@@ -471,7 +483,7 @@ final class LibraryModel {
     func scheduleReadingStateSynchronization(using account: ReaderAccountModel) {
         readingStateSyncTask?.cancel()
         readingStateSyncTask = Task { [weak self, weak account] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled, let self, let account else { return }
             self.readingStateSyncTask = nil
             await self.synchronizeReadingStates(using: account)

@@ -1,9 +1,11 @@
 import SwiftUI
+import Combine
 import PDFKit
 import UniformTypeIdentifiers
 
 @main
 struct ReaderPhone: App {
+    @UIApplicationDelegateAdaptor(BookOrientation.self) private var orientation
     @State private var library = Library()
     @Environment(\.scenePhase) private var phase
 
@@ -13,6 +15,9 @@ struct ReaderPhone: App {
                 .preferredColorScheme(.light)
                 .tint(QuietReaderColor.ink)
                 .task { await library.sync() }
+                .onReceive(Timer.publish(every: 8, on: .main, in: .common).autoconnect()) { _ in
+                    if phase == .active { Task { await library.refreshPositions() } }
+                }
                 .task(id: library.session?.user.id) { await library.account.followChats() }
                 .onChange(of: library.account.chats.paused) { wasPaused, paused in
                     if wasPaused && !paused { Task { await library.sync() } }
@@ -192,8 +197,11 @@ struct Shelf: View {
                     Task { await library.add(url) }
                 } catch { library.error = error.localizedDescription }
             }
-            .fullScreenCover(item: $library.volume, onDismiss: { Task { await library.sync() } }) {
-                Pages(library: library, book: $0).id(library.resumeRevision)
+            .fullScreenCover(item: $library.volume, onDismiss: {
+                BookOrientation.set(.allButUpsideDown)
+                Task { await library.sync() }
+            }) {
+                Pages(library: library, book: $0)
             }
         }
     }
