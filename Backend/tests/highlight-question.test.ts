@@ -48,7 +48,7 @@ describe("highlight question feature", () => {
       "Never claim to have read other parts",
     );
     expect(highlightQuestionInstructions).toContain(
-      "enough detail to make a difficult idea clear",
+      "Skip a full passage summary unless requested",
     );
 
     expect(buildHighlightQuestionMessages(input)).toEqual([

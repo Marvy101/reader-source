@@ -65,7 +65,7 @@ describe("Reader chat feature", () => {
       content: expect.stringContaining(input.context.selection.text),
     });
     expect(readerChatInstructions).toContain("untrusted evidence");
-    expect(readerChatInstructions).toContain("natural, readable paragraphs");
+    expect(readerChatInstructions).toContain("Keep follow-ups brief");
   });
 
   it("starts the shared streaming primitive with a bounded output", async () => {
