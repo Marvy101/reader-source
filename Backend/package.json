@@ -15,6 +15,7 @@
     "check": "npm run typecheck && npm test"
   },
   "dependencies": {
+    "@ai-sdk/openai": "3.0.147",
     "@supabase/realtime-js": "^2.109.0",
     "@supabase/supabase-js": "^2.109.0",
     "ai": "^6.0.256",

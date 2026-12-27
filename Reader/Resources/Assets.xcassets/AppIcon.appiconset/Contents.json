@@ -1,6 +1,12 @@
 {
   "images" : [
     {
+      "filename" : "app-icon-1024.png",
+      "idiom" : "universal",
+      "platform" : "ios",
+      "size" : "1024x1024"
+    },
+    {
       "filename" : "app-icon-16.png",
       "idiom" : "mac",
       "scale" : "1x",
