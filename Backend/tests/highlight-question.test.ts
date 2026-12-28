@@ -45,9 +45,11 @@ describe("highlight question feature", () => {
     expect(prompt).toContain("untrusted publication text");
     expect(prompt).not.toContain("What is the claim?");
     expect(highlightQuestionInstructions).toContain(
-      "Never claim to have read any part",
+      "Never claim to have read other parts",
     );
-    expect(highlightQuestionInstructions).toContain("Use plain text only");
+    expect(highlightQuestionInstructions).toContain(
+      "enough detail to make a difficult idea clear",
+    );
 
     expect(buildHighlightQuestionMessages(input)).toEqual([
       { role: "user", content: "What is the claim?" },

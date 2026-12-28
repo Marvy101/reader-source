@@ -310,6 +310,14 @@ final class ReaderLibraryStore {
         }
     }
 
+    // Opening a book changes its shelf rank without making a stale page win sync.
+    func markReopened(_ id: UUID, at date: Date) throws {
+        try database.write { db in
+            try db.execute(sql: "UPDATE reading_state SET last_opened_at = ? WHERE publication_id = ? AND locator_json IS NOT NULL",
+                           arguments: [date.timeIntervalSince1970, id.uuidString])
+        }
+    }
+
     func saveReadingState(
         publicationID: UUID,
         locator: ReaderLocator,
