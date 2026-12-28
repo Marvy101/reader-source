@@ -9,6 +9,24 @@ struct TravelSample: Sendable {
 }
 
 enum RoadTrip {
+    // Use time in a vehicle, not a single GPS speed reading or a traffic light stop.
+    static func inTransit(_ samples: [TravelSample], now: Date, calendar: Calendar = .current) -> Bool {
+        guard (8..<21).contains(calendar.component(.hour, from: now)),
+              let last = samples.last, last.vehicle, !last.stopped else { return false }
+        let cutoff = now.addingTimeInterval(-45 * 60)
+        var end = now
+        var moving: TimeInterval = 0
+        for sample in samples.reversed() {
+            guard sample.time <= end else { return false }
+            let length = end.timeIntervalSince(max(sample.time, cutoff))
+            if sample.vehicle && !sample.stopped { moving += length }
+            else if length > 5 * 60 { break }
+            if sample.time <= cutoff { break }
+            end = sample.time
+        }
+        return moving >= 30 * 60
+    }
+
     static func arrived(_ samples: [TravelSample], now: Date, calendar: Calendar = .current) -> Bool {
         guard (8..<21).contains(calendar.component(.hour, from: now)),
               let last = samples.last, last.stopped, !last.vehicle,
@@ -41,6 +59,7 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
     private let location = CLLocationManager()
     private weak var library: Library?
     private var querying = false
+    private var monitoring = false
     private(set) var enabled = UserDefaults.standard.bool(forKey: "reader.road")
     private(set) var status = ""
 
@@ -59,11 +78,17 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
         #endif
     }
 
+    private func stopMonitoring() {
+        location.stopMonitoringVisits()
+        location.stopMonitoringSignificantLocationChanges()
+        monitoring = false
+    }
+
     func setEnabled(_ value: Bool) {
         enabled = value
         UserDefaults.standard.set(value, forKey: "reader.road")
         if !value {
-            location.stopMonitoringVisits()
+            stopMonitoring()
             status = ""
             return
         }
@@ -71,14 +96,14 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
     }
 
     func refresh() {
-        guard enabled, ReadingReminders.shared.enabled else { location.stopMonitoringVisits(); return }
+        guard enabled, ReadingReminders.shared.enabled else { stopMonitoring(); return }
         guard CMMotionActivityManager.isActivityAvailable() else {
             status = "Motion detection is unavailable on this device."
             return
         }
         switch CMMotionActivityManager.authorizationStatus() {
         case .denied, .restricted:
-            location.stopMonitoringVisits()
+            stopMonitoring()
             status = "Allow Motion & Fitness in Settings to detect long rides."
             return
         case .authorized:
@@ -87,9 +112,16 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
                 if UIApplication.shared.applicationState == .active { location.requestAlwaysAuthorization() }
                 return
             case .authorizedAlways:
-                location.startMonitoringVisits()
-                status = "Checking for arrivals after long rides."
+                if !monitoring {
+                    monitoring = true
+                    location.startMonitoringVisits()
+                    if CLLocationManager.significantLocationChangeMonitoringAvailable() {
+                        location.startMonitoringSignificantLocationChanges()
+                    }
+                }
+                status = "Checking for long rides and arrivals."
             default:
+                stopMonitoring()
                 status = "Checks when you open Reader. For background arrivals, allow Always in Location Settings."
             }
         default: break
@@ -100,7 +132,7 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
         motion.queryActivityStarting(from: now.addingTimeInterval(-6 * 3600), to: now, to: .main) { activities, error in
             let samples = activities?.map {
                 TravelSample(time: $0.startDate, vehicle: $0.automotive && $0.confidence != .low,
-                             stopped: !$0.automotive && $0.stationary && $0.confidence != .low)
+                             stopped: $0.stationary && $0.confidence != .low)
             } ?? []
             let failed = error != nil
             Task { @MainActor [weak self] in
@@ -113,7 +145,8 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
                    UIApplication.shared.applicationState == .active {
                     location.requestAlwaysAuthorization()
                 }
-                guard RoadTrip.arrived(samples, now: now), let library,
+                let moving = RoadTrip.inTransit(samples, now: now)
+                guard moving || RoadTrip.arrived(samples, now: now), let library,
                       ReadingReminders.shared.enabled,
                       now.timeIntervalSince(UserDefaults.standard.object(forKey: "reader.lastRoad") as? Date ?? .distantPast) > 12 * 3600,
                       !library.places.values.contains(where: { now.timeIntervalSince($0.lastOpenedAt) < 3600 }) else { return }
@@ -121,6 +154,11 @@ final class RoadArrivals: NSObject, CLLocationManagerDelegate {
                 await ReadingReminders.shared.roadArrival(library, at: now.addingTimeInterval(60))
             }
         }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        // The system wake-up is enough. Never inspect or retain coordinates.
+        Task { @MainActor in self.refresh() }
     }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -139,11 +177,11 @@ struct RoadSettings: View {
     private let road = RoadArrivals.shared
     var body: some View {
         Section {
-            Toggle("After long rides", isOn: Binding(get: { road.enabled }, set: { road.setEnabled($0) }))
+            Toggle("Long passenger rides", isOn: Binding(get: { road.enabled }, set: { road.setEnabled($0) }))
                 .disabled(!ReadingReminders.shared.enabled)
             if !road.status.isEmpty { Text(road.status).font(.footnote) }
         } footer: {
-            Text("With reading reminders on, Reader checks for an hour of vehicle travel and a stop of at least ten minutes. Motion & Fitness checks run on this phone. Always location access lets iOS wake Reader on arrival. Reader never saves your route.")
+            Text("Reader can quietly suggest a book after 30 minutes in a vehicle or after a long ride ends. Only read as a passenger. Motion stays on this phone. Always location access lets iOS wake Reader during trips. Reader never saves your route.")
         }
     }
 }

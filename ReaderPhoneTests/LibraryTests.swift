@@ -477,3 +477,18 @@ extension LibraryTests {
         XCTAssertFalse(ride(90, stop: 90))
     }
 }
+
+extension LibraryTests {
+    func testInTransitNeedsSustainedMovementAndRespectsQuietHours() throws {
+        let noon = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now))
+        func sample(_ minutes: Int, _ moving: Bool) -> TravelSample {
+            TravelSample(time: noon.addingTimeInterval(-Double(minutes * 60)), vehicle: moving, stopped: !moving)
+        }
+        XCTAssertTrue(RoadTrip.inTransit([sample(35, true)], now: noon))
+        XCTAssertTrue(RoadTrip.inTransit([sample(36, true), sample(12, false), sample(10, true)], now: noon))
+        XCTAssertFalse(RoadTrip.inTransit([sample(29, true)], now: noon))
+        XCTAssertFalse(RoadTrip.inTransit([sample(40, true), sample(12, false), sample(2, true)], now: noon))
+        XCTAssertFalse(RoadTrip.inTransit([sample(40, true), sample(1, false)], now: noon))
+        XCTAssertFalse(RoadTrip.inTransit([sample(40, true)], now: noon.addingTimeInterval(11 * 3600)))
+    }
+}

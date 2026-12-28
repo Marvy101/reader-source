@@ -252,6 +252,7 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = trip == nil ? "Time for a few pages?" : "Settled in?"
         content.body = "Continue " + book.title
+        if trip != nil { content.body = "If you’re a passenger or have stopped, continue " + book.title }
         if book.pdf, let page = Int(state.locator.resourceID.dropFirst(5)) {
             content.body += " on page \(page + 1)"
         }

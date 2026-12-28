@@ -81,9 +81,9 @@ targets:
       properties:
         CFBundleDisplayName: "$(READER_LOCAL_DISPLAY_NAME)"
         ReaderBackendURL: "$(READER_BACKEND_URL)"
-        NSMotionUsageDescription: "Reader checks recent motion on this iPhone to suggest a book after long vehicle trips have ended."
-        NSLocationWhenInUseUsageDescription: "Reader uses arrival events to check for reading breaks after long trips. Reader does not save your location."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Allow Reader to notice arrivals even when closed, so it can check for a long ride and suggest a book after you stop. Reader does not save your location."
+        NSMotionUsageDescription: "Reader checks recent motion on this iPhone to suggest a book during long passenger rides and after arrival."
+        NSLocationWhenInUseUsageDescription: "Reader uses travel and arrival events to check for reading breaks after long trips. Reader does not save your location."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Allow Reader to notice long trips even when closed, so it can suggest a book for a passenger or after arrival. Reader does not save your location."
         NSCalendarsFullAccessUsageDescription: "Reader checks upcoming calendar titles and times on this iPhone for flights and passenger trips, so it can suggest a book after departure. Reader never edits your calendar or uploads events."
         UILaunchScreen: {}
         UIApplicationSceneManifest:
