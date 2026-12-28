@@ -2,7 +2,7 @@
 
 [![Monorepo CI](https://github.com/Marvy101/reader-source/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Marvy101/reader-source/actions/workflows/ci.yml)
 
-**An open-source, native AI reading workspace for macOS.**
+**An open-source, native AI reading workspace for macOS and iPhone.**
 
 **[Download Reader for macOS →](https://reader.marvy101.com/download)**
 
@@ -23,7 +23,7 @@ account or backend. Supabase sync and AI features are optional additions.
 ## Features
 
 - **Native reading:** import and read PDF, EPUB, and plain-text books in a
-  focused macOS interface built with SwiftUI, PDFKit, and WebKit.
+  focused Mac or iPhone interface built with SwiftUI, PDFKit, and WebKit.
 - **Contextual AI:** chat about a selected passage, the current page, the book
   up to your reading position, or the complete book.
 - **Inline understanding:** rewrite a difficult passage in clearer language
@@ -34,7 +34,7 @@ account or backend. Supabase sync and AI features are optional additions.
   dictionary, another book, or a native browser.
 - **Local library:** organize books into folders, search across the library,
   resume progress, and keep local data in SQLite.
-- **Optional private cloud:** sync originals, reading state, annotations, and
+- **Optional private cloud:** sync originals, reading state, annotations, chat history, and
   searchable book context through your own Supabase and Vercel backend.
 - **Local-first failure model:** opening, reading, searching, highlighting, and
   annotating do not depend on cloud availability.
@@ -45,7 +45,7 @@ and Vercel backend.
 ## Run
 
 Requires macOS 15 or later and Xcode 16 or later. Open `Reader.xcodeproj`
-in Xcode and run the `Reader` scheme. Node.js and backend credentials are not
+in Xcode. Run `Reader` on Mac or `ReaderPhone` on an iPhone running iOS 18 or later. Both schemes support local reading. Node.js and backend credentials are not
 required to build the native app. Cloud and AI features need a backend. The
 checked-in backend URL is the local Vercel development address at
 `http://127.0.0.1:3000`; it never sends a fork to maintainer infrastructure.
@@ -106,7 +106,9 @@ I know you're just having your agent run this, so here's a guide made specifical
 ## Repository layout
 
 ```text
-Reader/          Native Swift and SwiftUI source
+Reader/          Mac app and shared Swift code
+ReaderPhone/     Native iPhone interface and local library
+ReaderPhoneTests/ iPhone tests
 ReaderTests/     Native tests
 Backend/         Hono, Supabase, and Vercel backend
 TestCorpus/      Reproducible public-domain format corpus
@@ -125,13 +127,20 @@ SwiftUI reading experience
 
 Reader uses [ZIPFoundation](https://github.com/weichsel/ZIPFoundation) for archive extraction and [GRDB](https://github.com/groue/GRDB.swift) for SQLite persistence. Rendering remains owned by Reader through PDFKit and its EPUB/TXT WebKit adapter.
 
-## Mac first, never Mac only
+## Reading across devices
 
-Reader is built natively in Swift, making it easy to bring to iOS and iPadOS; that goal guides technical decisions so one shared codebase can support macOS, iOS, and iPadOS.
+Run both schemes from the same Xcode project. Configure the same backend on
+both devices and sign in with the same account. Open **ai** to continue a
+conversation from the other device. Reader checks for changes every eight
+seconds while active. Unsent drafts and pending attachments stay local.
+
+Open a book on the device before going offline so it has a local copy.
+You can read, search and annotate downloaded books without a connection.
+New AI replies need internet access.
 
 ## What is implemented
 
-- Native macOS app with SwiftUI
+- Native macOS and iPhone apps with SwiftUI
 - Local PDF, EPUB, and TXT import into an app-managed copy
 - PDFKit fixed-page rendering
 - Custom EPUB/TXT extraction and WebKit reading surface
@@ -141,7 +150,7 @@ Reader is built natively in Swift, making it easy to bring to iOS and iPadOS; th
 - Import-time background preparation for whole-book AI search and annotations
 - Authenticated launch and foreground reconciliation for existing or interrupted local books
 - Truthful cloud status derived from confirmed file and searchable-text preparation
-- Local SQLite persistence for library entries, progress, highlights, and conversations
+- Local storage with SQLite on Mac and file-backed snapshots on iPhone
 - EPUB is vertically reflowed by section; pagination and full standards coverage are still open
 - Local reading remains available when cloud sync or AI preparation fails
 
