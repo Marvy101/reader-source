@@ -33,6 +33,21 @@ final class Library {
     let account: ReaderAccountModel
     private let root: URL
     var session: ReaderAuthSession? { account.session }
+    private let papers = PaperIndex()
+
+    var recentFiles: [ReaderLibraryFile] {
+        files.recentFirst(places.mapValues(\.lastOpenedAt))
+    }
+
+    func isPaper(_ file: ReaderLibraryFile) -> Bool {
+        file.pdf && papers.contains(file.sha256 ?? file.id.uuidString, name: file.originalFilename)
+    }
+
+    private func inspectPaper(_ file: ReaderLibraryFile) {
+        guard file.pdf else { return }
+        papers.inspect(url(file), key: file.sha256 ?? file.id.uuidString)
+    }
+
     private(set) var files: [ReaderLibraryFile] = []
     private(set) var places: [UUID: ReaderCloudReadingState] = [:]
     private(set) var notebook = Notebook()
@@ -80,6 +95,7 @@ final class Library {
         }
         files = snapshot?.files ?? []
         places = snapshot?.places ?? [:]
+        files.forEach { inspectPaper($0) }
         uploads = snapshot?.uploads ?? []
         pending = snapshot?.pending ?? []
         synced = nil
@@ -205,6 +221,7 @@ final class Library {
             try await exchangePositions()
             files = (files.filter { uploads.contains($0.id) } + available).uniqueEditions(places: places)
             try save()
+            files.forEach { inspectPaper($0) }
             let changes = notebook.highlights.filter { notebook.dirty.contains($0.id) }
             let incoming = try await account.syncAnnotations(changes)
             notebook.merge(incoming, acknowledging: changes)
@@ -242,6 +259,7 @@ final class Library {
                 guard file.sha256 == nil || file.sha256 == digest else { throw ReaderBackendError.invalidResponse }
                 try FileManager.default.moveItem(at: source, to: destination)
             }
+            inspectPaper(file)
             self.destination = locator
             volume = try await Task.detached {
                 let epub = file.format == .epub ? try EPUBPublicationLoader.load(from: destination) : nil
@@ -249,6 +267,11 @@ final class Library {
                 let digest = try epub?.fingerprint ?? file.sha256 ?? FileFingerprint.sha256(of: destination)
                 return Volume(file: file, url: destination, fingerprint: digest, epub: epub, text: text)
             }.value
+            if let state = places[file.id] {
+                places[file.id] = ReaderCloudReadingState(fileID: file.id, locator: state.locator,
+                    progress: state.progress, lastOpenedAt: .now, updatedAt: state.updatedAt)
+                try save()
+            }
         } catch { self.error = error.localizedDescription }
     }
 

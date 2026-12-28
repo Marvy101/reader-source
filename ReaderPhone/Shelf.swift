@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import EventKit
 import UserNotifications
 import PDFKit
 import UniformTypeIdentifiers
@@ -20,9 +21,18 @@ struct ReaderPhone: App {
                 .preferredColorScheme(.light)
                 .tint(QuietReaderColor.ink)
                 .task { await library.sync() }
-                #if READER_PERSONAL_REMINDERS
-                .task { await ReadingReminders.shared.startPersonalReminders(library) }
-                #endif
+                .task {
+                    RoadArrivals.shared.attach(library)
+                    #if READER_PERSONAL_REMINDERS
+                    await ReadingReminders.shared.startPersonalReminders(library)
+                    #endif
+                    await ReadingReminders.shared.refreshTrips(library)
+                    RoadArrivals.shared.offerPersonalSetup()
+                }
+                .onChange(of: ReadingReminders.shared.enabled) { _, _ in RoadArrivals.shared.refresh() }
+                .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+                    Task { await ReadingReminders.shared.refreshTrips(library) }
+                }
                 .onChange(of: ReadingReminders.shared.requestedBook, initial: true) { _, id in
                     guard let id, let file = library.files.first(where: { $0.id == id }) else { return }
                     ReadingReminders.shared.requestedBook = nil
@@ -39,6 +49,13 @@ struct ReaderPhone: App {
                     if wasPaused && !paused { Task { await library.sync() } }
                 }
                 .onChange(of: phase) {
+                    if phase == .active {
+                        RoadArrivals.shared.refresh()
+                        Task {
+                            await ReadingReminders.shared.refreshTrips(library)
+                            RoadArrivals.shared.offerPersonalSetup()
+                        }
+                    }
                     if phase == .background {
                         Task { await ReadingReminders.shared.schedule(library) }
                     }
@@ -58,12 +75,12 @@ struct Shelf: View {
     @State private var newChat = false
 
     private var filtered: [ReaderLibraryFile] {
-        library.files.filter { file in
+        library.recentFiles.filter { file in
             guard query.isEmpty || file.title.localizedCaseInsensitiveContains(query) else { return false }
             let progress = library.places[file.id]?.progress ?? 0
             switch section {
             case "reading": return progress > 0 && progress < 0.995
-            case "papers": return file.pdf
+            case "papers": return library.isPaper(file)
             case "finished": return progress >= 0.995
             default: return true
             }

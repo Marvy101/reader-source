@@ -1,6 +1,54 @@
 import SwiftUI
 import UserNotifications
 
+import EventKit
+
+struct PassengerTrip: Sendable {
+    let title: String
+    let departure: Date
+    let arrival: Date
+    var cancelled = false
+    var allDay = false
+
+    func reminder(after now: Date, lastRead: Date) -> Date? {
+        let duration = arrival.timeIntervalSince(departure)
+        guard !cancelled, !allDay, (40 * 60 ... 24 * 3600).contains(duration) else { return nil }
+        let name = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        func matches(_ expression: String) -> Bool {
+            name.range(of: expression, options: .regularExpression) != nil
+        }
+        guard !matches(#"\b(cancelled|canceled|pick[ -]?up|drop[ -]?off|check[ -]?in|driver|driving|meeting|training|simulator|lesson|book|booking|reminder|crew|duty|tracking)\b"#) else { return nil }
+
+        // Require a transit itinerary. Motion alone cannot distinguish drivers from passengers.
+        let flight = matches(#"\bflight\s+(?:to\b|from\b|[a-z0-9]{2,3}\s?\d{1,4}\b)"#)
+            || matches(#"^(?:✈️?\s*)?[a-z][a-z0-9]\s?\d{1,4}\b.*\b[a-z]{3}\s*(?:→|->|to|[-–])\s*[a-z]{3}\b"#)
+        let ground = matches(#"\b(?:train|bus|ferry|coach|shuttle|rail|amtrak|eurostar|greyhound|flixbus)\s+(?:to\b|from\b|ride\b|#?\d+\b)"#)
+            || matches(#"^(?:uber|lyft|taxi|passenger ride)\s+(?:to|from)\b"#)
+        guard flight || ground else { return nil }
+        let date = departure.addingTimeInterval(flight ? 25 * 60 : 12 * 60)
+        guard date > now, date.timeIntervalSince(lastRead) >= 45 * 60,
+              arrival.timeIntervalSince(date) >= 15 * 60 else { return nil }
+        return date
+    }
+}
+
+private actor TripCalendar {
+    private let store = EKEventStore()
+
+    func nextReminder(now: Date, lastRead: Date) -> Date? {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
+        let query = store.predicateForEvents(withStart: now.addingTimeInterval(-25 * 60),
+            end: now.addingTimeInterval(7 * 86400), calendars: nil)
+        return store.events(matching: query).compactMap { event -> Date? in
+            guard let title = event.title, let start = event.startDate, let end = event.endDate else { return nil }
+            let declined = event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } == true
+            return PassengerTrip(title: title, departure: start, arrival: end,
+                cancelled: declined || event.status == .canceled, allDay: event.isAllDay)
+                .reminder(after: now, lastRead: lastRead)
+        }.min()
+    }
+}
+
 struct ReadingRoutine: Codable {
     struct Visit: Codable {
         let date: Date
@@ -59,6 +107,45 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
     var message: String?
     var requestedBook: UUID?
 
+    private let travelKey = "reader.passenger"
+    private let calendar = TripCalendar()
+    private(set) var calendarEnabled = UserDefaults.standard.bool(forKey: "reader.calendarTrips")
+    private(set) var calendarMessage: String?
+    private(set) var requestingCalendar = false
+
+    func setCalendar(_ allow: Bool, library: Library) async {
+        guard !requestingCalendar else { return }
+        requestingCalendar = true
+        defer { requestingCalendar = false }
+        var granted = false
+        if allow && enabled {
+            do {
+                granted = try await EKEventStore().requestFullAccessToEvents()
+            } catch { granted = false }
+        }
+        calendarEnabled = granted
+        UserDefaults.standard.set(granted, forKey: "reader.calendarTrips")
+        calendarMessage = allow && !granted ? "Allow calendar access in Settings to detect trips." : nil
+        await schedule(library)
+    }
+
+    func refreshTrips(_ library: Library) async {
+        guard enabled, !requestingCalendar else { return }
+        #if READER_PERSONAL_REMINDERS
+        if UserDefaults.standard.object(forKey: "reader.calendarTrips") == nil {
+            await setCalendar(true, library: library)
+            return
+        }
+        #endif
+        guard calendarEnabled else { return }
+        if EKEventStore.authorizationStatus(for: .event) != .fullAccess {
+            calendarEnabled = false
+            UserDefaults.standard.set(false, forKey: "reader.calendarTrips")
+            calendarMessage = "Allow calendar access in Settings to detect trips."
+        }
+        await schedule(library)
+    }
+
     private var routine: ReadingRoutine {
         get {
             guard let data = UserDefaults.standard.data(forKey: "reader.visits"),
@@ -86,6 +173,14 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
         guard defaults.object(forKey: "reader.routine") == nil else { return }
         enabled = true
         defaults.set(true, forKey: "reader.routine")
+        await refreshTrips(library)
+        await schedule(library)
+    }
+
+    func roadArrival(_ library: Library, at date: Date) async {
+        guard enabled, date > .now else { return }
+        trip = date
+        UserDefaults.standard.set(date, forKey: "reader.trip")
         await schedule(library)
     }
 
@@ -95,11 +190,12 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
 
     func cancel() {
         generation += 1
-        center.removePendingNotificationRequests(withIdentifiers: [key])
-        center.removeDeliveredNotifications(withIdentifiers: [key])
+        center.removePendingNotificationRequests(withIdentifiers: [key, travelKey])
+        center.removeDeliveredNotifications(withIdentifiers: [key, travelKey])
         trip = nil
         UserDefaults.standard.removeObject(forKey: "reader.trip")
         requestedBook = nil
+        calendarMessage = nil
         message = nil
     }
 
@@ -128,18 +224,19 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
         guard enabled || trip != nil else { return }
         generation += 1
         let revision = generation
-        center.removePendingNotificationRequests(withIdentifiers: [key])
+        center.removePendingNotificationRequests(withIdentifiers: [key, travelKey])
         if let trip, trip <= Date.now {
             self.trip = nil
             UserDefaults.standard.removeObject(forKey: "reader.trip")
         }
         guard enabled || trip != nil else { return }
+        if calendarEnabled { calendarMessage = nil }
         let candidates = library.files.filter {
             guard let state = library.places[$0.id] else { return false }
             return state.progress < 0.995 && FileManager.default.fileExists(atPath: library.url($0).path)
         }
         guard let book = candidates.max(by: {
-            (library.places[$0.id]?.updatedAt ?? .distantPast) < (library.places[$1.id]?.updatedAt ?? .distantPast)
+            (library.places[$0.id]?.lastOpenedAt ?? .distantPast) < (library.places[$1.id]?.lastOpenedAt ?? .distantPast)
         }), let state = library.places[book.id] else {
             message = "Open an unfinished book on this iPhone to schedule a reminder."
             return
@@ -160,6 +257,31 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
         }
         content.userInfo = ["book": book.id.uuidString]
         content.interruptionLevel = .passive
+        if enabled && calendarEnabled {
+            let travelDate = await calendar.nextReminder(now: .now, lastRead: state.updatedAt)
+            guard generation == revision else { return }
+            calendarMessage = "No eligible trip in the next seven days."
+            if let travelDate {
+                let ride = UNMutableNotificationContent()
+                ride.userInfo = content.userInfo
+                ride.interruptionLevel = .passive
+                ride.title = "Settled in for the trip?"
+                ride.body = "If you’re a passenger, continue " + book.title
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, travelDate.timeIntervalSinceNow), repeats: false)
+                do {
+                    try await center.add(UNNotificationRequest(identifier: travelKey, content: ride, trigger: trigger))
+                    guard generation == revision else { return }
+                    calendarMessage = "Trip reminder " + travelDate.formatted(date: .abbreviated, time: .shortened)
+                    if abs(travelDate.timeIntervalSince(date)) < 6 * 3600 {
+                        message = nil
+                        return
+                    }
+                } catch {
+                    guard generation == revision else { return }
+                    calendarMessage = error.localizedDescription
+                }
+            }
+        }
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, date.timeIntervalSinceNow), repeats: false)
         do {
             try await center.add(UNNotificationRequest(identifier: key, content: content, trigger: trigger))
@@ -179,30 +301,25 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
 struct ReminderSettings: View {
     let library: Library
     private let reminders = ReadingReminders.shared
-    @State private var departure = Date.now.addingTimeInterval(1800)
 
     var body: some View {
         Form {
             Section {
                 Toggle("Learn my reading times", isOn: Binding(get: { reminders.enabled }, set: { value in
-                    Task { await reminders.configure(library, learn: value, travel: reminders.trip) }
+                    Task { await reminders.configure(library, learn: value, travel: value ? reminders.trip : nil) }
                 }))
             } footer: {
-                Text("Starts at 7 PM and learns from the last four weeks on this phone. One reminder at a time, between 8 AM and 9 PM. After a time zone change, Reader can suggest a break 45 minutes after you leave the app. Turning this off clears the history.")
+                Text("Starts at 7 PM and learns from the last four weeks on this phone. Routine reminders arrive between 8 AM and 9 PM. After a time zone change, Reader can suggest a break 45 minutes after you leave the app. Turning this off clears the history.")
             }
             Section {
-                DatePicker("Remind me", selection: $departure, in: Date.now...)
-                Button("Set trip reminder") {
-                    Task { await reminders.configure(library, learn: reminders.enabled, travel: departure) }
-                }
-                if reminders.trip != nil {
-                    Button("Cancel trip reminder") {
-                        Task { await reminders.configure(library, learn: reminders.enabled, travel: nil) }
-                    }
-                }
-            } header: { Text("Flight or passenger ride") } footer: {
-                Text("Pick a time when you’ll be seated and free to read. Replaces the next routine reminder. Works offline without tracking your location.")
+                Toggle("Detect passenger trips", isOn: Binding(get: { reminders.calendarEnabled && reminders.enabled },
+                    set: { value in Task { await reminders.setCalendar(value, library: library) } }))
+                    .disabled(!reminders.enabled)
+                if let note = reminders.calendarMessage { Text(note) }
+            } header: { Text("Automatic travel reminders") } footer: {
+                Text("With reading reminders on, Reader checks the next week of this iPhone’s calendars for flights, trains, buses and booked rides. It queues a quiet suggestion 25 minutes after a flight starts or 12 minutes into a ride. Open Reader after itinerary changes to refresh. Calendar details stay on this iPhone.")
             }
+            RoadSettings()
             if let message = reminders.message { Text(message) }
             Text("Reminders can show the book title and page on your lock screen.")
         }.navigationTitle("Reading reminders")

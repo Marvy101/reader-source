@@ -20,6 +20,14 @@
 	<string>1.0</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Reader checks upcoming calendar titles and times on this iPhone for flights and passenger trips, so it can suggest a book after departure. Reader never edits your calendar or uploads events.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Allow Reader to notice arrivals even when closed, so it can check for a long ride and suggest a book after you stop. Reader does not save your location.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Reader uses arrival events to check for reading breaks after long trips. Reader does not save your location.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Reader checks recent motion on this iPhone to suggest a book after long vehicle trips have ended.</string>
 	<key>ReaderBackendURL</key>
 	<string>$(READER_BACKEND_URL)</string>
 	<key>UIApplicationSceneManifest</key>

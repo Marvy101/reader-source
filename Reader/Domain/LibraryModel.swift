@@ -42,6 +42,8 @@ private enum ReaderLibraryRestoreError: LocalizedError {
 @MainActor
 @Observable
 final class LibraryModel {
+    private let papers = PaperIndex()
+    private var lastRead: [UUID: Date] = [:]
     var books: [Book]
     var destination: LibraryDestination?
     var searchText = ""
@@ -96,6 +98,10 @@ final class LibraryModel {
         } else {
             hasResumeBook = false
         }
+        if let records = try? store?.loadAllReadingRecords() {
+            for record in records { lastRead[record.publicationID] = record.state.lastOpenedAt }
+        }
+        books.forEach { inspectPaper($0) }
         reloadCollectedItems()
     }
 
@@ -127,9 +133,10 @@ final class LibraryModel {
             ? books.filter { $0.progress > 0 && $0.progress < 1 }
             : books
 
-        guard !query.isEmpty else { return booksForDestination }
+        let ordered = booksForDestination.recentFirst(lastRead)
+        guard !query.isEmpty else { return ordered }
 
-        return booksForDestination.filter { book in
+        return ordered.filter { book in
             book.title.localizedCaseInsensitiveContains(query)
                 || book.author.localizedCaseInsensitiveContains(query)
         }
@@ -141,17 +148,26 @@ final class LibraryModel {
             .max { $0.progress < $1.progress }
     }
 
+    private func inspectPaper(_ book: Book) {
+        guard let source = book.publication, source.format == .pdf else { return }
+        papers.inspect(source.sourceURL, key: source.fingerprint)
+    }
+
     func books(for filter: QuietLibraryFilter) -> [Book] {
-        switch filter {
+        let matches = switch filter {
         case .everything:
             books
         case .reading:
             books.filter { $0.progress > 0 && $0.progress < 0.995 }
         case .papers:
-            books.filter { $0.publication?.format == .pdf }
+            books.filter { book in
+                guard let source = book.publication, source.format == .pdf else { return false }
+                return papers.contains(source.fingerprint, name: book.title)
+            }
         case .finished:
             books.filter { $0.progress >= 0.995 }
         }
+        return matches.recentFirst(lastRead)
     }
 
     func books(
@@ -474,6 +490,7 @@ final class LibraryModel {
             let applied = try store.mergeSyncedReadingRecords(Array(latest.values))
             positionSyncPaused = false
             for record in applied {
+                lastRead[record.publicationID] = record.state.lastOpenedAt
                 updateProgress(record.state.progress, for: record.publicationID)
                 readerSessions[record.publicationID]?.session?
                     .applySyncedReadingState(record.state)
@@ -548,6 +565,7 @@ final class LibraryModel {
                 )
                 try store.saveImportedBook(restoredBook)
                 books.append(restoredBook)
+                inspectPaper(restoredBook)
                 localIDs.insert(restoredBook.id)
                 localFingerprints.insert(expectedFingerprint)
                 restoredAnyBook = true
@@ -835,6 +853,9 @@ final class LibraryModel {
 
     func open(_ book: Book) {
         openBook = book
+        let now = Date.now
+        lastRead[book.id] = now
+        try? store?.markReopened(book.id, at: now)
     }
 
     func open(_ book: Book, at locator: ReaderLocator) {
@@ -866,6 +887,7 @@ final class LibraryModel {
                 }
                 try store?.saveImportedBook(book)
                 books.append(book)
+                inspectPaper(book)
                 cloudBookSyncStates[book.id] = .localOnly
                 importedBooks.append(book)
                 onBookImported?(book)
@@ -896,7 +918,10 @@ final class LibraryModel {
         session.onProgressChanged = { [weak self] progress in
             self?.updateProgress(progress, for: book.id)
         }
-        session.onReadingStateChanged = readingStateChanged
+        session.onReadingStateChanged = { [weak self] in
+            self?.lastRead[book.id] = .now
+            readingStateChanged?()
+        }
         session.onAnnotationsChanged = { [weak self, weak session] annotation in
             guard let self else { return }
             let knowledge = session?.bookKnowledgeSnapshot()

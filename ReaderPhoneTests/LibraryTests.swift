@@ -430,3 +430,50 @@ extension LibraryTests {
         XCTAssertFalse(start(true, .authorized))
     }
 }
+
+extension LibraryTests {
+    func testDownloadedPapersAndRecentReopeningSurviveRestart() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = guest(root)
+        for (name, text) in [("Article", "Abstract\nWe propose a new method.\nReferences"),
+                             ("Novel", "Chapter One\nA short story.")] {
+            let url = root.appending(path: name + ".pdf")
+            let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 500, height: 700))
+            try renderer.writePDF(to: url) { context in
+                context.beginPage()
+                (text as NSString).draw(in: CGRect(x: 20, y: 20, width: 460, height: 660),
+                                        withAttributes: [.font: UIFont.systemFont(ofSize: 15)])
+            }
+            await library.add(url)
+            let book = try XCTUnwrap(library.volume)
+            library.record(book, resource: "page-0", position: 0, fraction: 0, progress: 0)
+        }
+        let article = try XCTUnwrap(library.files.first { $0.title == "Article" })
+        for _ in 0..<100 where !library.isPaper(article) { try await Task.sleep(for: .milliseconds(15)) }
+        XCTAssertEqual(library.files.filter { library.isPaper($0) }.map(\.title), ["Article"])
+        let stamp = library.places[article.id]?.updatedAt
+        XCTAssertEqual(library.recentFiles.first?.title, "Novel")
+        await library.open(article)
+        let restored = guest(root)
+        XCTAssertEqual(restored.recentFiles.first?.id, article.id)
+        XCTAssertEqual(restored.places[article.id]?.updatedAt, stamp)
+        XCTAssertTrue(restored.isPaper(article))
+    }
+
+    func testRideNeedsAnActualStopAndAnHourOfTravel() throws {
+        let now = try XCTUnwrap(Calendar.current.date(bySettingHour: 15, minute: 0, second: 0, of: .now))
+        func ride(_ minutes: Int, stop: Int, driving: Bool = false) -> Bool {
+            RoadTrip.arrived([
+                TravelSample(time: now.addingTimeInterval(Double(-60 * (minutes + stop))), vehicle: true, stopped: false),
+                TravelSample(time: now.addingTimeInterval(Double(-60 * stop)), vehicle: driving, stopped: true)
+            ], now: now)
+        }
+        XCTAssertTrue(ride(75, stop: 12))
+        XCTAssertFalse(ride(20, stop: 12))
+        XCTAssertFalse(ride(90, stop: 2))
+        XCTAssertFalse(ride(90, stop: 12, driving: true))
+        XCTAssertFalse(ride(90, stop: 90))
+    }
+}

@@ -460,3 +460,29 @@ extension LibraryModelTests {
         }
     }
 }
+
+extension LibraryModelTests {
+    func testRecentReadingPrecedesUnopenedTitlesWithoutChangingBaseOrder() {
+        let model = LibraryModel(books: testBooks)
+        let original = model.books
+        model.open(original[2])
+        model.open(original[1])
+        XCTAssertEqual(model.books(for: .everything).map(\.id),
+                       [original[1].id, original[2].id, original[0].id, original[3].id])
+        XCTAssertEqual(model.books, original)
+    }
+
+    func testResearchMarkersAreRequiredForPapers() {
+        XCTAssertTrue(PaperDetector.classify(front: "A study\nAbstract\nWe present new findings.\n1 Introduction",
+                                             end: "References", pages: 15))
+        XCTAssertTrue(PaperDetector.classify(front: "Journal of Medicine\nhttps://doi.org/10.1234/abcd",
+                                             end: "", pages: 4))
+        XCTAssertFalse(PaperDetector.classify(front: "ISBN 978-1\nAbstract\nDepartment of Biology",
+                                              end: "References", pages: 300))
+        XCTAssertFalse(PaperDetector.classify(front: "Résumé\nDepartment of Physics",
+                                              end: "References", pages: 1))
+        XCTAssertFalse(PaperDetector.classify(front: "Introduction", end: "Bibliography", pages: 250))
+        XCTAssertTrue(PaperDetector.paperFilename("2404.12345v2.pdf"))
+        XCTAssertFalse(PaperDetector.paperFilename("My Library.pdf"))
+    }
+}
