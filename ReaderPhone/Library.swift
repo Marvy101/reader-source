@@ -55,6 +55,7 @@ final class Library {
     private var pending: Set<UUID> = []
     private var uploads: Set<UUID> = []
     private var refreshRequested = false
+    private var uploadRequested = false
     private var debounce: Task<Void, Never>?
     var busy = false
     private(set) var syncing = false
@@ -141,7 +142,10 @@ final class Library {
 
     private func finishSync() {
         syncing = false
-        if refreshRequested {
+        if uploadRequested {
+            uploadRequested = false
+            Task { await sync() }
+        } else if refreshRequested {
             refreshRequested = false
             Task { await refreshPositions() }
         }
@@ -343,7 +347,10 @@ extension Library {
             try save()
             busy = false
             await open(file)
-            if session != nil { Task { await sync() } }
+            if session != nil {
+                if syncing { uploadRequested = true }
+                else { Task { await sync() } }
+            }
         } catch { self.error = error.localizedDescription }
     }
 }

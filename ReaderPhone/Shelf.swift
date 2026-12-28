@@ -42,7 +42,15 @@ struct ReaderPhone: App {
                 }
                 .onChange(of: library.session?.user.id) { _, _ in ReadingReminders.shared.cancel() }
                 .onReceive(Timer.publish(every: 8, on: .main, in: .common).autoconnect()) { _ in
-                    if phase == .active { Task { await library.refreshPositions() } }
+                    if phase == .active {
+                        Task {
+                            if library.volume == nil && Date.now.timeIntervalSince(library.synced ?? .distantPast) >= 30 {
+                                await library.sync()
+                            } else {
+                                await library.refreshPositions()
+                            }
+                        }
+                    }
                 }
                 .task(id: library.session?.user.id) { await library.account.followChats() }
                 .onChange(of: library.account.chats.paused) { wasPaused, paused in
@@ -69,6 +77,8 @@ struct Shelf: View {
     @Bindable var library: Library
     @State private var account = false
     @State private var importing = false
+    @State private var addingPaper = false
+    @State private var stagedPaper: URL?
     @State private var query = ""
     @State private var section = "everything"
     @State private var thread: PhoneThread?
@@ -142,7 +152,10 @@ struct Shelf: View {
                         Text("reader").font(QuietReaderTypography.appVoice(size: 34))
                         Spacer()
                         if library.busy { ProgressView() }
-                        Button { importing = true } label: {
+                        Menu {
+                            Button("Add paper from link", systemImage: "link") { addingPaper = true }
+                            Button("Import from Files", systemImage: "folder") { importing = true }
+                        } label: {
                             Image(systemName: "plus").frame(width: 40, height: 44)
                         }.accessibilityLabel("Import book")
                         Button { account = true } label: {
@@ -227,6 +240,16 @@ struct Shelf: View {
             .sheet(item: $thread) { PhoneChat(library: library, thread: $0) }
             .sheet(isPresented: $newChat) { PhoneChat(library: library) }
             .sheet(isPresented: $account) { Account(library: library) }
+            .sheet(isPresented: $addingPaper, onDismiss: {
+                guard let file = stagedPaper else { return }
+                stagedPaper = nil
+                Task {
+                    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                    await library.add(file)
+                }
+            }) {
+                PaperLinkSheet(signedIn: library.session != nil) { stagedPaper = $0 }
+            }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf, .epub, .plainText]) { result in
                 do {
                     let url = try result.get()

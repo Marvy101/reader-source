@@ -62,6 +62,7 @@ targets:
       - Reader/Domain/ReaderConversation.swift
       - Reader/Domain/Book.swift
       - Reader/Domain/ShelfOrganization.swift
+      - Reader/Domain/PaperLink.swift
       - Reader/Domain/QuietAccountMark.swift
       - Reader/Formats/Web/XHTMLTextExtractor.swift
       - Reader/Formats/Web/PlainTextPublication.swift

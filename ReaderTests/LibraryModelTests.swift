@@ -486,3 +486,25 @@ extension LibraryModelTests {
         XCTAssertFalse(PaperDetector.paperFilename("My Library.pdf"))
     }
 }
+
+extension LibraryModelTests {
+    func testPaperLinkCanonicalizationAndValidation() throws {
+        let expected = "https://arxiv.org/pdf/2606.11893v1"
+        for input in [expected, " https://arxiv.org/abs/2606.11893v1\n",
+                      "https://www.arxiv.org/pdf/2606.11893v1.pdf#page=5",
+                      "https://arxiv.org/html/2606.11893v1?ref=share"] {
+            XCTAssertEqual(try PaperLink(input).url.absoluteString, expected)
+        }
+        XCTAssertEqual(try PaperLink("https://arxiv.org/abs/hep-th/9901001").url.path, "/pdf/hep-th/9901001")
+        let signed = "https://example.org/files/123?token=abc%2Bdef"
+        XCTAssertEqual(try PaperLink(signed).url.absoluteString, signed)
+        for invalid in ["", "file:///tmp/a.pdf", "https://user:pw@example.org/test.pdf",
+                        "https://arxiv.org/abs/", "https://arxiv.org/list/recent"] {
+            XCTAssertThrowsError(try PaperLink(invalid))
+        }
+        let html = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: html) }
+        try Data("<html>Sign in</html>".utf8).write(to: html)
+        XCTAssertThrowsError(try PaperLink(expected).stage(html))
+    }
+}

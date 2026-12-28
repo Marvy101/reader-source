@@ -64,6 +64,7 @@ struct QuietLibraryScreen: View {
     let openBook: (Book) -> Void
     let search: () -> Void
     let importBooks: () -> Void
+    let importLink: () -> Void
     let importDroppedBooks: ([URL]) -> Bool
     let selectLibrary: (UUID?) -> Void
     let browseAllBooks: () -> Void
@@ -229,7 +230,10 @@ struct QuietLibraryScreen: View {
             .padding(.top, QuietReaderMetric.menuTop - 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
 
-            Button(action: importBooks) {
+            Menu {
+                Button("Import files…", action: importBooks)
+                Button("Add paper from link…", action: importLink)
+            } label: {
                 Image(systemName: "plus")
                     .font(
                         .system(
@@ -256,7 +260,9 @@ struct QuietLibraryScreen: View {
                         )
                     )
             }
-            .buttonStyle(.plain)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
             .onHover { addButtonHovered = $0 }
             .help("Add books")
             .accessibilityLabel("Add books")

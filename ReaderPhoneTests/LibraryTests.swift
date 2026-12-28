@@ -492,3 +492,30 @@ extension LibraryTests {
         XCTAssertFalse(RoadTrip.inTransit([sample(40, true)], now: noon.addingTimeInterval(11 * 3600)))
     }
 }
+
+extension LibraryTests {
+    func testPaperLinkIsCopiedOnceAndAvailableOffline() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let raw = root.appending(path: "response")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600))
+        try renderer.writePDF(to: raw) { context in
+            context.beginPage()
+            ("Abstract\nWe present an example paper." as NSString).draw(at: .zero, withAttributes: nil)
+        }
+        let link = try PaperLink("https://arxiv.org/abs/2606.11893v1")
+        let staged = try link.stage(raw)
+        XCTAssertEqual(staged.pathExtension, "pdf")
+        let library = guest(root)
+        await library.add(staged)
+        await library.add(staged)
+        XCTAssertEqual(library.files.count, 1)
+        try FileManager.default.removeItem(at: staged.deletingLastPathComponent())
+        let restored = guest(root)
+        let file = try XCTUnwrap(restored.files.first)
+        await restored.open(file)
+        XCTAssertEqual(restored.volume?.id, file.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: restored.url(file).path))
+    }
+}

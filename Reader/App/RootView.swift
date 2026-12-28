@@ -6,6 +6,7 @@ struct RootView: View {
     @Bindable var model: LibraryModel
     @Bindable var account: ReaderAccountModel
 
+    @State private var addingPaper = false
     @State private var workspace: WorkspaceModel
     @State private var quietState: QuietReaderState
     @State private var toast = QuietToastCenter()
@@ -51,6 +52,12 @@ struct RootView: View {
         .animation(QuietReaderMotion.screen, value: account.isAuthenticated)
         .animation(QuietReaderMotion.screen, value: quietState.screen)
         .overlay { QuietToastOverlay(center: toast) }
+        .sheet(isPresented: $addingPaper) {
+            PaperLinkSheet(signedIn: account.isAuthenticated) { file in
+                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                importFiles(.success([file]))
+            }
+        }
         .onChange(of: model.showImporter) { _, isPresented in
             guard isPresented else { return }
             model.showImporter = false
@@ -163,7 +170,12 @@ struct RootView: View {
         .task(id: account.session?.user.id) { await account.followChats() }
         .task(id: account.session?.user.id) {
             guard account.isAuthenticated else { return }
+            var lastShelfRefresh = Date.now
             while !Task.isCancelled {
+                if scenePhase == .active, Date.now.timeIntervalSince(lastShelfRefresh) >= 30 {
+                    lastShelfRefresh = .now
+                    await model.synchronizeLibraries(using: account)
+                }
                 await model.synchronizeReadingStates(using: account, pullOnly: true)
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
             }
@@ -296,6 +308,7 @@ struct RootView: View {
             openBook: openBook,
             search: { quietState.show(.search) },
             importBooks: { model.showImporter = true },
+            importLink: { addingPaper = true },
             importDroppedBooks: { urls in
                 importFiles(.success(urls))
                 return true

@@ -11,6 +11,7 @@
 		04B8960994F4D02AB6EACE26 /* WorkspaceTabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = C92478B369E7A6203849E085 /* WorkspaceTabBar.swift */; };
 		05D467AA6480DBBD87606819 /* ReaderAssistantSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF48ECAB279E27BB4DDEC7D8 /* ReaderAssistantSession.swift */; };
 		05EDF71D19D9492BE8BB17EA /* FileFingerprint.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D042FF87E7D8AA3CE225E5B /* FileFingerprint.swift */; };
+		075C802E3E9AA76D32E02261 /* PaperLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72DAF4DDE5FEC4CE9DD37220 /* PaperLink.swift */; };
 		08CE8B0167980C93DD014CF8 /* ReaderBackendClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CF9EBABD7723426247FB44C /* ReaderBackendClient.swift */; };
 		0BC01D785F1D89FEF4D4A8B1 /* QuietAccountMark.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CBD3B74908B3824C4EBB875 /* QuietAccountMark.swift */; };
 		101FA5C1F9A6B69FA09B616E /* ReaderAuthenticationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2BF5E80D32EA691FEB0195E4 /* ReaderAuthenticationView.swift */; };
@@ -40,6 +41,7 @@
 		36B03AEC1F050E192F9E409A /* QuietReaderDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 080D7648FE7E959A3E7E0CF3 /* QuietReaderDesign.swift */; };
 		37084BF14BE1FE9F982874A3 /* BrowserSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FA797A8A709D950A8537F97 /* BrowserSession.swift */; };
 		37650CD2DE34CF224570839E /* ReaderChatSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D7F7471201144B1A6A5F65B /* ReaderChatSync.swift */; };
+		39922A9948FF2C3B8FE6562B /* PaperLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72DAF4DDE5FEC4CE9DD37220 /* PaperLink.swift */; };
 		3E42A382EEE6638EB6030430 /* QuietReaderFoundationPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A90C003042F084B4CE0D5F35 /* QuietReaderFoundationPreview.swift */; };
 		4148E3A0E60044C965F4C589 /* PublicationImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F819F0AE378C0C0E610D8B5 /* PublicationImportService.swift */; };
 		463B99B23F6762BDB5D34335 /* ReaderAccountModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10F83F2F3F647C5F2CC506CD /* ReaderAccountModelTests.swift */; };
@@ -197,6 +199,7 @@
 		6FA797A8A709D950A8537F97 /* BrowserSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserSession.swift; sourceTree = "<group>"; };
 		70983AA3B24BF9FA18C721EA /* ReaderColors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderColors.swift; sourceTree = "<group>"; };
 		70BE3C7D3208008B1FC47D11 /* XHTMLTextExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XHTMLTextExtractor.swift; sourceTree = "<group>"; };
+		72DAF4DDE5FEC4CE9DD37220 /* PaperLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperLink.swift; sourceTree = "<group>"; };
 		73E0FB2357D7B6094569FB5D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		77B4DCCBC66CB142A1340696 /* LibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryTests.swift; sourceTree = "<group>"; };
 		7A06262FFB67EC49F700775A /* WorkspaceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModel.swift; sourceTree = "<group>"; };
@@ -407,6 +410,7 @@
 			children = (
 				A395DA258E885F769E46EA7D /* Book.swift */,
 				67BB785C26CE73B2657B3726 /* LibraryModel.swift */,
+				72DAF4DDE5FEC4CE9DD37220 /* PaperLink.swift */,
 				2CBD3B74908B3824C4EBB875 /* QuietAccountMark.swift */,
 				2673373831F72A45411613D9 /* ReaderCatalog.swift */,
 				BD98CF40558E3AE734588EF9 /* ReaderConversation.swift */,
@@ -769,6 +773,7 @@
 				2BCDD7B150901E3C08D0B756 /* LibraryView.swift in Sources */,
 				8E4F013D3D367290132275E8 /* NativeBrowserSurface.swift in Sources */,
 				7D9FD706EA919F5D7FEA4178 /* PDFKitReadingAdapter.swift in Sources */,
+				39922A9948FF2C3B8FE6562B /* PaperLink.swift in Sources */,
 				E7C49BBCF9E88F060D97679E /* PlainTextPublication.swift in Sources */,
 				4DE93FF62BE7313CF85ACD12 /* PublicationFilePicker.swift in Sources */,
 				DCAC9E3124F9EF3190CA5FF5 /* PublicationImportError.swift in Sources */,
@@ -828,6 +833,7 @@
 				2853EECF829B223ED68C9E0A /* Library.swift in Sources */,
 				21062391FCC6231007C7FCB2 /* NotebookViews.swift in Sources */,
 				9274981D8DE9FD403CBD286E /* Pages.swift in Sources */,
+				075C802E3E9AA76D32E02261 /* PaperLink.swift in Sources */,
 				35DBBE27138CD011AC3CA1C9 /* PlainTextPublication.swift in Sources */,
 				DEA41E8E6CA0439F54D06841 /* PublicationImportError.swift in Sources */,
 				0BC01D785F1D89FEF4D4A8B1 /* QuietAccountMark.swift in Sources */,
