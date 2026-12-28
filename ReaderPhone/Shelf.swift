@@ -20,6 +20,9 @@ struct ReaderPhone: App {
                 .preferredColorScheme(.light)
                 .tint(QuietReaderColor.ink)
                 .task { await library.sync() }
+                #if READER_PERSONAL_REMINDERS
+                .task { await ReadingReminders.shared.startPersonalReminders(library) }
+                #endif
                 .onChange(of: ReadingReminders.shared.requestedBook, initial: true) { _, id in
                     guard let id, let file = library.files.first(where: { $0.id == id }) else { return }
                     ReadingReminders.shared.requestedBook = nil

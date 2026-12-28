@@ -68,6 +68,27 @@ final class ReadingReminders: NSObject, UNUserNotificationCenterDelegate {
         set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "reader.visits") }
     }
 
+    static func shouldStartAutomatically(savedChoice: Bool?, status: UNAuthorizationStatus) -> Bool {
+        savedChoice == nil && (status == .notDetermined || status == .authorized || status == .provisional)
+    }
+
+    func startPersonalReminders(_ library: Library) async {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: "reader.routine") == nil else { return }
+        let status = await center.notificationSettings().authorizationStatus
+        guard Self.shouldStartAutomatically(savedChoice: defaults.object(forKey: "reader.routine") as? Bool,
+                                            status: status) else { return }
+        if status == .notDetermined {
+            do {
+                guard try await center.requestAuthorization(options: [.alert, .provisional]) else { return }
+            } catch { message = error.localizedDescription; return }
+        }
+        guard defaults.object(forKey: "reader.routine") == nil else { return }
+        enabled = true
+        defaults.set(true, forKey: "reader.routine")
+        await schedule(library)
+    }
+
     func record() {
         if enabled { routine.record(.now) }
     }

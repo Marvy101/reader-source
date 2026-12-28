@@ -418,3 +418,15 @@ extension LibraryTests {
         XCTAssertTrue(empty.isEmpty)
     }
 }
+
+extension LibraryTests {
+    func testPersonalRemindersRespectSavedChoiceAndSystemDenial() {
+        let start = ReadingReminders.shouldStartAutomatically
+        XCTAssertTrue(start(nil, .notDetermined))
+        XCTAssertTrue(start(nil, .provisional))
+        XCTAssertTrue(start(nil, .authorized))
+        XCTAssertFalse(start(nil, .denied))
+        XCTAssertFalse(start(false, .authorized))
+        XCTAssertFalse(start(true, .authorized))
+    }
+}
