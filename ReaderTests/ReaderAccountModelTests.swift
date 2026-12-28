@@ -14,6 +14,29 @@ final class ReaderAccountModelTests: XCTestCase {
         XCTAssertEqual(account.email, "reader@example.com")
     }
 
+    func testLiveCredentialRestoreDoesNotBlockTheMainActor() async throws {
+        let session = makeSession(accessToken: "stored")
+        let store = BlockingCredentialStore(session: session)
+        let account = ReaderAccountModel(
+            backend: BackendStub(signInSession: session),
+            credentialStore: store,
+            performsCredentialIOOffMain: true
+        )
+
+        XCTAssertFalse(account.isAuthenticated)
+
+        let restoration = Task { await account.restoreStoredSession() }
+        await Task.yield()
+        XCTAssertEqual(store.loadStarted.wait(timeout: .now() + 1), .success)
+        XCTAssertFalse(account.isAuthenticated)
+
+        store.allowLoad.signal()
+        await restoration.value
+
+        XCTAssertTrue(account.isAuthenticated)
+        XCTAssertEqual(account.email, "reader@example.com")
+    }
+
     func testSignInPersistsSession() async throws {
         let session = makeSession(accessToken: "access")
         let backend = BackendStub(signInSession: session)
@@ -24,6 +47,51 @@ final class ReaderAccountModelTests: XCTestCase {
 
         XCTAssertEqual(account.session, session)
         XCTAssertEqual(try store.load(), session)
+    }
+
+    func testLiveSignInDoesNotWaitForCredentialPersistence() async throws {
+        let session = makeSession(accessToken: "access")
+        let store = BlockingSaveCredentialStore()
+        let account = ReaderAccountModel(
+            backend: BackendStub(signInSession: session),
+            credentialStore: store,
+            performsCredentialIOOffMain: true
+        )
+
+        await account.signIn(email: "reader@example.com", password: "password")
+
+        XCTAssertTrue(account.isAuthenticated)
+        let saveStarted = await Task.detached(priority: .utility) {
+            store.waitUntilSaveStarts()
+        }.value
+        XCTAssertEqual(saveStarted, .success)
+        store.allowSave.signal()
+    }
+
+    func testSignOutWaitsForPendingCredentialSaveBeforeRemovingIt() async throws {
+        let session = makeSession(accessToken: "access")
+        let store = BlockingSaveCredentialStore()
+        let account = ReaderAccountModel(
+            backend: BackendStub(signInSession: session),
+            credentialStore: store,
+            performsCredentialIOOffMain: true
+        )
+
+        await account.signIn(email: "reader@example.com", password: "password")
+        let saveStarted = await Task.detached(priority: .utility) {
+            store.waitUntilSaveStarts()
+        }.value
+        XCTAssertEqual(saveStarted, .success)
+
+        account.signOut()
+        store.allowSave.signal()
+        let removeFinished = await Task.detached(priority: .utility) {
+            store.waitUntilRemoveFinishes()
+        }.value
+
+        XCTAssertEqual(removeFinished, .success)
+        XCTAssertFalse(account.isAuthenticated)
+        XCTAssertNil(try store.load())
     }
 
     func testSignOutRemovesStoredSession() throws {
@@ -88,6 +156,80 @@ final class ReaderAccountModelTests: XCTestCase {
         XCTAssertEqual(lastAnswerToken, "fresh")
     }
 
+    func testTransientRefreshFailureKeepsSessionAndRetriesWhenConnectionReturns() async throws {
+        let expired = makeSession(accessToken: "expired", expiresAt: 1)
+        let refreshed = makeSession(accessToken: "fresh")
+        let backend = BackendStub(
+            signInSession: expired,
+            refreshedSession: refreshed,
+            refreshFailures: [.networkUnavailable, .serviceUnavailable]
+        )
+        let store = CredentialStoreStub(session: expired)
+        let account = ReaderAccountModel(backend: backend, credentialStore: store)
+
+        for expectedError in [ReaderBackendError.networkUnavailable, .serviceUnavailable] {
+            do {
+                _ = try await account.streamChat(makeRequest())
+                XCTFail("Expected refresh to fail while offline")
+            } catch let error as ReaderBackendError {
+                XCTAssertEqual(error, expectedError)
+            }
+            XCTAssertEqual(account.session, expired)
+            XCTAssertEqual(try store.load(), expired)
+        }
+
+        _ = try await account.streamChat(makeRequest())
+        XCTAssertEqual(account.session, refreshed)
+        XCTAssertEqual(try store.load(), refreshed)
+        let refreshCount = await backend.refreshCount
+        XCTAssertEqual(refreshCount, 3)
+    }
+
+    func testRejectedRefreshTokenSignsOutAndRemovesStoredSession() async throws {
+        let expired = makeSession(accessToken: "expired", expiresAt: 1)
+        let backend = BackendStub(
+            signInSession: expired,
+            refreshFailures: [
+                .server(code: "invalid_refresh_token", message: "Session expired")
+            ]
+        )
+        let store = CredentialStoreStub(session: expired)
+        let account = ReaderAccountModel(backend: backend, credentialStore: store)
+
+        do {
+            _ = try await account.streamChat(makeRequest())
+            XCTFail("Expected the server to reject the refresh token")
+        } catch let error as ReaderBackendError {
+            XCTAssertTrue(error.isInvalidRefreshToken)
+        }
+
+        XCTAssertFalse(account.isAuthenticated)
+        XCTAssertNil(try store.load())
+    }
+
+    func testConcurrentExpiredRequestsShareOneRefresh() async throws {
+        let expired = makeSession(accessToken: "expired", expiresAt: 1)
+        let refreshed = makeSession(accessToken: "fresh")
+        let backend = BackendStub(
+            signInSession: expired,
+            refreshedSession: refreshed,
+            refreshDelay: .milliseconds(50)
+        )
+        let account = ReaderAccountModel(
+            backend: backend,
+            credentialStore: CredentialStoreStub(session: expired)
+        )
+
+        let request = makeRequest()
+        async let first = account.streamChat(request)
+        async let second = account.streamChat(request)
+        _ = try await (first, second)
+
+        let refreshCount = await backend.refreshCount
+        XCTAssertEqual(refreshCount, 1)
+        XCTAssertEqual(account.session, refreshed)
+    }
+
     func testAnnotationSyncUsesBoundedBatchesAndReturnsCanonicalRemoteSet() async throws {
         let session = makeSession(accessToken: "access")
         let annotation = ReaderAnnotation(
@@ -147,6 +289,14 @@ final class ReaderAccountModelTests: XCTestCase {
             error.localizedDescription,
             "Reader couldn't establish a secure connection to its AI service. Check your connection and try again."
         )
+    }
+
+    func testLostConnectionIsClassifiedAsTransient() {
+        let error = ReaderBackendClient.normalizedTransportError(
+            URLError(.networkConnectionLost)
+        )
+
+        XCTAssertEqual(error, .networkUnavailable)
     }
 
     func testMissingChatRouteGetsAnEndpointError() {
@@ -326,6 +476,54 @@ private final class CredentialStoreStub: ReaderCredentialStoring, @unchecked Sen
     func remove() throws { session = nil }
 }
 
+private final class BlockingCredentialStore: ReaderCredentialStoring, @unchecked Sendable {
+    let loadStarted = DispatchSemaphore(value: 0)
+    let allowLoad = DispatchSemaphore(value: 0)
+    private let session: ReaderAuthSession
+
+    init(session: ReaderAuthSession) {
+        self.session = session
+    }
+
+    func load() throws -> ReaderAuthSession? {
+        loadStarted.signal()
+        allowLoad.wait()
+        return session
+    }
+
+    func save(_ session: ReaderAuthSession) throws {}
+    func remove() throws {}
+}
+
+private final class BlockingSaveCredentialStore: ReaderCredentialStoring, @unchecked Sendable {
+    let saveStarted = DispatchSemaphore(value: 0)
+    let allowSave = DispatchSemaphore(value: 0)
+    private let removeFinished = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var session: ReaderAuthSession?
+
+    func load() throws -> ReaderAuthSession? { lock.withLock { session } }
+
+    func waitUntilSaveStarts() -> DispatchTimeoutResult {
+        saveStarted.wait(timeout: .now() + 1)
+    }
+
+    func waitUntilRemoveFinishes() -> DispatchTimeoutResult {
+        removeFinished.wait(timeout: .now() + 1)
+    }
+
+    func save(_ session: ReaderAuthSession) throws {
+        saveStarted.signal()
+        allowSave.wait()
+        lock.withLock { self.session = session }
+    }
+
+    func remove() throws {
+        lock.withLock { session = nil }
+        removeFinished.signal()
+    }
+}
+
 private actor BackendStub: ReaderBackendServicing {
     let signInSession: ReaderAuthSession
     let refreshedSession: ReaderAuthSession
@@ -337,10 +535,15 @@ private actor BackendStub: ReaderBackendServicing {
     private(set) var fileSyncs: [ReaderLibraryFileUpload] = []
     let ingestionDelay: Duration
     let fileSyncDelay: Duration
+    let refreshDelay: Duration
+    private var refreshFailures: [ReaderBackendError]
+    private(set) var refreshCount = 0
 
     init(
         signInSession: ReaderAuthSession,
         refreshedSession: ReaderAuthSession? = nil,
+        refreshFailures: [ReaderBackendError] = [],
+        refreshDelay: Duration = .zero,
         ingestionDelay: Duration = .zero,
         fileSyncDelay: Duration = .zero,
         streamEvents: [ReaderChatStreamEvent] = [
@@ -351,6 +554,8 @@ private actor BackendStub: ReaderBackendServicing {
     ) {
         self.signInSession = signInSession
         self.refreshedSession = refreshedSession ?? signInSession
+        self.refreshFailures = refreshFailures
+        self.refreshDelay = refreshDelay
         self.ingestionDelay = ingestionDelay
         self.fileSyncDelay = fileSyncDelay
         self.streamEvents = streamEvents
@@ -370,7 +575,14 @@ private actor BackendStub: ReaderBackendServicing {
     }
 
     func refreshSession(refreshToken: String) async throws -> ReaderAuthSession {
-        refreshedSession
+        refreshCount += 1
+        if refreshDelay > .zero {
+            try await Task.sleep(for: refreshDelay)
+        }
+        if !refreshFailures.isEmpty {
+            throw refreshFailures.removeFirst()
+        }
+        return refreshedSession
     }
 
     func answerHighlightQuestion(

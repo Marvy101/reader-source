@@ -123,7 +123,7 @@ async function main() {
   assert.equal(meA.body.id, userA.id);
 
   if (process.env.RUN_AI_SMOKE === "1") {
-    console.log("Step: ask about a selected passage through Vercel AI Gateway");
+    console.log("Step: ask about a selected passage through OpenAI");
     const aiResponse = await api(userA.token, "/v1/ai/highlight-question", {
       method: "POST",
       body: JSON.stringify({
@@ -144,12 +144,12 @@ async function main() {
       }),
     });
     if (aiResponse.status !== 200) {
-      console.error("AI Gateway response", aiResponse);
+      console.error("OpenAI response", aiResponse);
     }
     assert.equal(aiResponse.status, 200);
     assert.equal(typeof aiResponse.body.response.text, "string");
     assert.ok(aiResponse.body.response.text.length > 0);
-    assert.equal(aiResponse.body.response.model, "openai/gpt-5-mini");
+    assert.equal(aiResponse.body.response.model, "chat-latest");
     assert.notEqual(aiResponse.body.response.finishReason, "length");
     assert.ok(aiResponse.body.response.attempts >= 1);
   }

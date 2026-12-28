@@ -24,7 +24,7 @@ npm run dev
 - Supabase Postgres
 - Supabase Storage
 - Hono on Vercel backend compute
-- Vercel AI SDK and AI Gateway
+- Vercel AI SDK with the OpenAI API for reading answers and AI Gateway for conversation titles
 
 ## Deployment
 
@@ -50,9 +50,9 @@ The native app authenticates with email/password through:
 
 `POST /v1/ai/highlight-question` requires the returned Supabase access token. It accepts one selected passage, bounded nearby context, up to eight recent messages about that passage, and the reader's current question.
 
-The complete feature prompt is intentionally reviewable in `src/features/highlight-question/prompt.ts`. The feature service in `src/features/highlight-question/service.ts` inherits the shared model, Gateway, output, and usage behavior from `src/ai.ts`.
+The complete feature prompt is intentionally reviewable in `src/features/highlight-question/prompt.ts`. The feature service in `src/features/highlight-question/service.ts` inherits the shared model, output, and usage behavior from `src/ai.ts`.
 
-The default model is `openai/gpt-5-mini` through Vercel AI Gateway with minimal reasoning. Passage answers use a 1,600-token budget. A length-limited result is retried once at 3,200 tokens; a second incomplete result is rejected instead of being returned to the app. Recent turns are sent as native user/assistant messages, and production logs record only model and token metadata, never publication text or questions.
+The default reading-assistant model is OpenAI's `chat-latest`, the moving alias for ChatGPT's latest Instant model. It uses the OpenAI Responses API directly and requires a server-side `OPENAI_API_KEY`. Responses are sent with `store: false`. Conversation titles continue to use a small model through Vercel AI Gateway. Passage answers use a 1,600-token budget. A length-limited result is retried once at 3,200 tokens; a second incomplete result is rejected instead of being returned to the app. Recent turns are sent as native user/assistant messages, and production logs record only model and token metadata, never publication text or questions.
 
 ## Book knowledge
 
@@ -106,3 +106,16 @@ npm run catalog:materialize -- --source project_gutenberg --max-files 25
 The materializer accepts only allowlisted HTTPS source hosts, follows and revalidates redirects, streams no more than 50 MiB, validates the EPUB-required uncompressed `mimetype` entry, hashes the exact bytes with SHA-256, uploads to a content-addressed path, and registers the immutable file idempotently. Gutenberg files are recorded as U.S. public domain and are served from private storage only when the request territory is `US`. Use `--all` only after the bounded run has verified storage, rights, search, signed download, and cost behavior.
 
 Potential additional full-text providers include Gallica public-domain OPDS and unrestricted OCR, Standard Ebooks after feed approval, export-ready Wikisource, and audited Internet Archive collections with affirmative item rights. Google public-domain EPUB/PDF links remain on-demand external offers and are not mirrored.
+
+
+## Chat history and annotations
+
+Authenticated clients list thread revisions with `GET /v1/chat-threads` and
+fetch changed snapshots with `GET /v1/chat-threads/:id`. A `PUT` to the same
+thread path supplies the last known revision or zero for a new thread.
+On conflict, fetch the latest snapshot and merge by message ID before retrying.
+Snapshots above 3,800,000 JSON bytes cannot sync.
+
+`POST /v1/annotations/sync` accepts up to 500 annotations per request.
+An empty array pulls the current account's highlights and notes. Newer edit
+timestamps win. Both interfaces use the authenticated user's database role.

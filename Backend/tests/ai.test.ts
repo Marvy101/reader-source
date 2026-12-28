@@ -15,13 +15,13 @@ vi.mock("ai", () => ({
   streamText: vi.fn(),
 }));
 
-describe("Reader AI Gateway service", () => {
+describe("Reader AI service", () => {
   beforeEach(() => {
     vi.mocked(generateText).mockReset();
     vi.mocked(streamText).mockReset();
   });
 
-  it("starts a bounded Gateway text stream with the shared Reader prompt", () => {
+  it("starts a bounded OpenAI text stream with the shared Reader prompt", () => {
     const streamResult = { textStream: {} } as ReturnType<typeof streamText>;
     vi.mocked(streamText).mockReturnValue(streamResult);
 
@@ -34,18 +34,19 @@ describe("Reader AI Gateway service", () => {
     expect(response).toEqual({ model: defaultAiModel, result: streamResult });
     expect(streamText).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: defaultAiModel,
+        model: expect.objectContaining({
+          modelId: defaultAiModel,
+          provider: "openai.responses",
+        }),
         messages: [{ role: "user", content: "Explain this." }],
         system: expect.stringContaining("Stay grounded."),
         maxOutputTokens: 900,
-        providerOptions: {
-          openai: { reasoningEffort: "minimal" },
-        },
+        providerOptions: { openai: { store: false } },
       }),
     );
   });
 
-  it("uses the Gateway model with bounded output and grounded source text", async () => {
+  it("uses chat-latest with bounded output and grounded source text", async () => {
     vi.mocked(generateText).mockResolvedValue({
       text: "It argues that habit shapes character.",
       finishReason: "stop",
@@ -64,13 +65,14 @@ describe("Reader AI Gateway service", () => {
 
     expect(generateText).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: defaultAiModel,
+        model: expect.objectContaining({
+          modelId: defaultAiModel,
+          provider: "openai.responses",
+        }),
         maxOutputTokens: defaultMaxOutputTokens,
         prompt: expect.stringContaining("We are what we repeatedly do."),
-        system: expect.stringContaining("reading assistant"),
-        providerOptions: {
-          openai: { reasoningEffort: "minimal" },
-        },
+        system: expect.stringContaining("reading companion"),
+        providerOptions: { openai: { store: false } },
       }),
     );
     expect(response).toEqual({

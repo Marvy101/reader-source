@@ -438,3 +438,25 @@ private actor CloudSyncBackendStub: ReaderBackendServicing {
         fileSyncs.append(upload)
     }
 }
+
+extension LibraryModelTests {
+    func testNetworkFailureLeavesLocalReaderAvailable() async throws {
+        let fixture = try makeCloudSyncFixture(bookCount: 2)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let account = ReaderAccountModel(
+            backend: ReaderBackendClient(baseURL: URL(string: "http://127.0.0.1:1")!),
+            credentialStore: CloudSyncCredentialStore(session: cloudSyncSession())
+        )
+        let model = LibraryModel(books: fixture.books)
+        model.open(fixture.books[0])
+        await model.reconcileCloudLibrary(using: account)
+        XCTAssertEqual(model.cloudBookSyncStates, Dictionary(uniqueKeysWithValues: fixture.books.map { ($0.id, .localOnly) }))
+        XCTAssertFalse(model.isReconcilingCloudLibrary)
+        XCTAssertEqual(model.openBook?.id, fixture.books[0].id)
+        account.signOut()
+        for book in model.books {
+            model.open(book)
+            XCTAssertNoThrow(try model.makeReaderSession(for: book))
+        }
+    }
+}
