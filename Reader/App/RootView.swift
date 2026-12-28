@@ -164,9 +164,7 @@ struct RootView: View {
         .task(id: account.session?.user.id) {
             guard account.isAuthenticated else { return }
             while !Task.isCancelled {
-                if scenePhase == .active {
-                    await model.synchronizeReadingStates(using: account, pullOnly: true)
-                }
+                await model.synchronizeReadingStates(using: account, pullOnly: true)
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
             }
         }
@@ -395,6 +393,8 @@ struct RootView: View {
             QuietReaderMenuColumn(
                 selection: selection,
                 mark: account.accountMark,
+                syncHint: !account.isAuthenticated ? "sign in to sync" :
+                    (model.positionSyncPaused ? "sync paused" : nil),
                 select: selectMenu,
                 openAccount: { quietState.show(.account) }
             )

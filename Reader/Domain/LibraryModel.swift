@@ -57,6 +57,7 @@ final class LibraryModel {
     private(set) var isReconcilingCloudLibrary = false
     private(set) var lastCloudSyncAt: Date?
     private(set) var isSyncingReadingStates = false
+    private(set) var positionSyncPaused = false
     private(set) var hasResumeBook: Bool
     var selectedLibraryID: UUID?
     var pendingLocator: ReaderLocator?
@@ -334,6 +335,7 @@ final class LibraryModel {
     }
 
     func resetCloudSyncStatus() {
+        positionSyncPaused = false
         cloudReconciliationRequested = false
         isReconcilingCloudLibrary = false
         lastCloudSyncAt = nil
@@ -434,7 +436,7 @@ final class LibraryModel {
 
         do {
             let owner = account.session?.user.id
-            let localRecords = pullOnly ? [] : try store.loadAllReadingRecords()
+            let localRecords = pullOnly && !positionSyncPaused ? [] : try store.loadAllReadingRecords()
             let localStates = localRecords.compactMap { record -> ReaderCloudReadingState? in
                 guard
                     let locator = record.state.locator,
@@ -470,13 +472,14 @@ final class LibraryModel {
             let latest = Dictionary(remoteRecords.map { ($0.publicationID, $0) },
                                     uniquingKeysWith: { $0.state.updatedAt > $1.state.updatedAt ? $0 : $1 })
             let applied = try store.mergeSyncedReadingRecords(Array(latest.values))
+            positionSyncPaused = false
             for record in applied {
                 updateProgress(record.state.progress, for: record.publicationID)
                 readerSessions[record.publicationID]?.session?
                     .applySyncedReadingState(record.state)
             }
         } catch {
-            // Reading-state sync is opportunistic. The local checkpoint stays authoritative offline.
+            if !Task.isCancelled && account.isAuthenticated { positionSyncPaused = true }
         }
     }
 

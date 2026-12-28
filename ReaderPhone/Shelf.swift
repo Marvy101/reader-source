@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UserNotifications
 import PDFKit
 import UniformTypeIdentifiers
 
@@ -9,12 +10,24 @@ struct ReaderPhone: App {
     @State private var library = Library()
     @Environment(\.scenePhase) private var phase
 
+    init() {
+        UNUserNotificationCenter.current().delegate = ReadingReminders.shared
+    }
+
     var body: some Scene {
         WindowGroup {
             Shelf(library: library)
                 .preferredColorScheme(.light)
                 .tint(QuietReaderColor.ink)
                 .task { await library.sync() }
+                .onChange(of: ReadingReminders.shared.requestedBook, initial: true) { _, id in
+                    guard let id, let file = library.files.first(where: { $0.id == id }) else { return }
+                    ReadingReminders.shared.requestedBook = nil
+                    if library.volume?.id != id {
+                        Task { await library.open(file) }
+                    }
+                }
+                .onChange(of: library.session?.user.id) { _, _ in ReadingReminders.shared.cancel() }
                 .onReceive(Timer.publish(every: 8, on: .main, in: .common).autoconnect()) { _ in
                     if phase == .active { Task { await library.refreshPositions() } }
                 }
@@ -23,6 +36,9 @@ struct ReaderPhone: App {
                     if wasPaused && !paused { Task { await library.sync() } }
                 }
                 .onChange(of: phase) {
+                    if phase == .background {
+                        Task { await ReadingReminders.shared.schedule(library) }
+                    }
                     if phase != .inactive { Task { await library.sync() } }
                 }
         }
@@ -218,6 +234,7 @@ struct Account: View {
     var body: some View {
         NavigationStack {
             Form {
+                NavigationLink("Reading reminders") { ReminderSettings(library: library) }
                 if let session = library.session {
                     Text(session.user.email ?? "Signed in")
                     Button("Sync now") { Task { await library.sync() } }

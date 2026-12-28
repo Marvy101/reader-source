@@ -481,6 +481,15 @@ final class ReaderLibraryOrganizationTests: XCTestCase {
         XCTAssertEqual(count, 0)
         XCTAssertEqual(try store.loadReadingState(publicationID: fileID)?.locator, earlier)
         XCTAssertEqual(model.books.first?.progress, 0.1)
+
+        await backend.setOffline(true)
+        await model.synchronizeReadingStates(using: account)
+        XCTAssertTrue(model.positionSyncPaused)
+        await backend.setOffline(false)
+        await model.synchronizeReadingStates(using: account, pullOnly: true)
+        XCTAssertFalse(model.positionSyncPaused)
+        let retried = await backend.uploadedStates
+        XCTAssertEqual(retried.first?.locator, earlier)
     }
 
     private func makeBook(title: String, fingerprint: String) -> Book {
@@ -535,6 +544,8 @@ private actor LibraryBackendStub: ReaderBackendServicing {
     let downloadURL: URL?
     let downloadURLs: [UUID: URL]
     var readingStates: [ReaderCloudReadingState]
+    private var offline = false
+    func setOffline(_ value: Bool) { offline = value }
     func replaceStates(_ states: [ReaderCloudReadingState]) { readingStates = states }
     private(set) var uploadedStates: [ReaderCloudReadingState] = []
     private(set) var downloadCount = 0
@@ -619,6 +630,7 @@ private actor LibraryBackendStub: ReaderBackendServicing {
         deviceID: UUID,
         accessToken: String
     ) async throws -> [ReaderCloudReadingState] {
+        if offline { throw URLError(.notConnectedToInternet) }
         uploadedStates = states
         lastReadingStateUploadCount = states.count
         return readingStates

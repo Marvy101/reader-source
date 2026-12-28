@@ -256,6 +256,7 @@ final class Library {
         guard volume?.id == book.id else { return }
         let locator = ReaderLocator(publicationFingerprint: book.fingerprint, resourceID: resource,
                                     position: position, progression: fraction)
+        ReadingReminders.shared.record()
         places[book.id] = ReaderCloudReadingState(fileID: book.id, locator: locator, progress: progress, lastOpenedAt: .now, updatedAt: .now)
         if session != nil { pending.insert(book.id) }
         do { try save() } catch { self.error = error.localizedDescription }

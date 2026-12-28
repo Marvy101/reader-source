@@ -1,3 +1,4 @@
+import UserNotifications
 import WebKit
 import XCTest
 import PDFKit
@@ -336,5 +337,84 @@ extension LibraryTests {
         XCTAssertEqual(library.resumeRevision, 1)
         XCTAssertFalse(library.mergePositions([mac, local]))
         XCTAssertEqual(library.resumeRevision, 1)
+    }
+}
+
+extension LibraryTests {
+    func testRoutineLearnsFromDifferentDaysInsteadOfPageTurns() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let morning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 9)))
+        var history = ReadingRoutine()
+        for minute in 0..<40 {
+            history.record(morning.addingTimeInterval(Double(minute * 60)), calendar: calendar)
+        }
+        XCTAssertEqual(history.visits.count, 1)
+        let day = 86400.0
+        let now = morning.addingTimeInterval(2 * day - 3600)
+        XCTAssertEqual(history.next(after: now, lastRead: morning, calendar: calendar), now.addingTimeInterval(11 * 3600))
+        history.record(morning.addingTimeInterval(day), calendar: calendar)
+        XCTAssertEqual(history.next(after: now, lastRead: morning, calendar: calendar), now.addingTimeInterval(3600))
+        XCTAssertEqual(history.next(after: now, lastRead: now, calendar: calendar), now.addingTimeInterval(day + 3600))
+        history.record(now.addingTimeInterval(32 * day), calendar: calendar)
+        XCTAssertEqual(history.visits.count, 1)
+    }
+
+    func testRoutineAvoidsOvernightAlerts() throws {
+        let calendar = Calendar.current
+        let night = calendar.startOfDay(for: Date())
+        var history = ReadingRoutine()
+        for day in 1...5 {
+            history.record(try XCTUnwrap(calendar.date(byAdding: .day, value: -day, to: night)))
+        }
+        let next = try XCTUnwrap(history.next(after: night, lastRead: night))
+        XCTAssertEqual(calendar.component(.hour, from: next), 19)
+    }
+}
+
+extension LibraryTests {
+    func testTimeZoneChangeRequiresDaylightAndAReadingBreak() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let noon = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 12)))
+        let routine = ReadingRoutine()
+        let old = noon.addingTimeInterval(-4 * 3600)
+        XCTAssertEqual(routine.afterTravel(now: noon, lastRead: old, previousZone: "Asia/Tokyo", calendar: calendar),
+                       noon.addingTimeInterval(2700))
+        XCTAssertNil(routine.afterTravel(now: noon, lastRead: noon, previousZone: "Asia/Tokyo", calendar: calendar))
+        XCTAssertNil(routine.afterTravel(now: noon, lastRead: old, previousZone: calendar.timeZone.identifier, calendar: calendar))
+        XCTAssertNil(routine.afterTravel(now: noon.addingTimeInterval(36000), lastRead: old, previousZone: "Asia/Tokyo", calendar: calendar))
+    }
+
+    func testRealScheduler() async throws {
+        #if targetEnvironment(simulator)
+        let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        try XCTSkipUnless(status == .authorized, "Enable notifications on the test simulator first.")
+        #else
+        throw XCTSkip("Use a test simulator for notification scheduling.")
+        #endif
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appending(path: "Garden.txt")
+        try String(repeating: "Garden ", count: 100).write(to: source, atomically: true, encoding: .utf8)
+        let library = guest(root)
+        await library.add(source)
+        let book = try XCTUnwrap(library.volume)
+        library.record(book, resource: "text", position: 40, fraction: 0.1, progress: 0.1)
+        let reminders = ReadingReminders.shared
+        let center = UNUserNotificationCenter.current()
+        await reminders.configure(library, learn: true, travel: nil)
+        let requests = await center.pendingNotificationRequests()
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests.first?.content.body, "Continue Garden")
+        XCTAssertEqual(requests.first?.content.userInfo["book"] as? String, book.id.uuidString)
+        await reminders.configure(library, learn: true, travel: Date.now.addingTimeInterval(600))
+        let trip = await center.pendingNotificationRequests()
+        XCTAssertEqual(trip.count, 1)
+        XCTAssertEqual(trip.first?.content.title, "Settled in?")
+        await reminders.configure(library, learn: false, travel: nil)
+        let empty = await center.pendingNotificationRequests()
+        XCTAssertTrue(empty.isEmpty)
     }
 }
