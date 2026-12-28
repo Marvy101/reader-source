@@ -124,7 +124,6 @@ struct ReaderApp: App {
                     model.showImporter = true
                 }
                 .keyboardShortcut("o")
-                .disabled(!account.isAuthenticated)
             }
 
             QuietReaderNavigationCommands()

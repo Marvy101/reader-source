@@ -5,6 +5,14 @@ enum PublicationFormat: String, Codable, Hashable, Sendable {
     case epub
     case plainText
 
+    func progress(index: Int, count: Int, progression: Double) -> Double {
+        guard count > 0 else { return 0 }
+        if self == .pdf {
+            return count == 1 ? 0 : Double(index) / Double(count - 1)
+        }
+        return (Double(index) + progression) / Double(count)
+    }
+
     var displayName: String {
         switch self {
         case .pdf:

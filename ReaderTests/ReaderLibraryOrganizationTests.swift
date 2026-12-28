@@ -464,6 +464,32 @@ final class ReaderLibraryOrganizationTests: XCTestCase {
         )
         let uploadCount = await backend.lastReadingStateUploadCount
         XCTAssertEqual(uploadCount, 0)
+
+        // Send the Mac checkpoint and then pick up a newer phone position
+        // from a second import of the same text, even if it is earlier in the book.
+        await model.synchronizeReadingStates(using: account)
+        let uploaded = await backend.uploadedStates
+        XCTAssertEqual(uploaded.first?.locator, locator)
+        let earlier = ReaderLocator(publicationFingerprint: fingerprint, resourceID: "text",
+                                    position: 2, progression: 0.1)
+        let later = Date(timeIntervalSince1970: 200)
+        let phone = ReaderCloudReadingState(fileID: UUID(), locator: earlier,
+            progress: 0.1, lastOpenedAt: later, updatedAt: later)
+        await backend.replaceStates([phone] + uploaded)
+        await model.synchronizeReadingStates(using: account, pullOnly: true)
+        let count = await backend.lastReadingStateUploadCount
+        XCTAssertEqual(count, 0)
+        XCTAssertEqual(try store.loadReadingState(publicationID: fileID)?.locator, earlier)
+        XCTAssertEqual(model.books.first?.progress, 0.1)
+
+        await backend.setOffline(true)
+        await model.synchronizeReadingStates(using: account)
+        XCTAssertTrue(model.positionSyncPaused)
+        await backend.setOffline(false)
+        await model.synchronizeReadingStates(using: account, pullOnly: true)
+        XCTAssertFalse(model.positionSyncPaused)
+        let retried = await backend.uploadedStates
+        XCTAssertEqual(retried.first?.locator, earlier)
     }
 
     private func makeBook(title: String, fingerprint: String) -> Book {
@@ -517,7 +543,11 @@ private actor LibraryBackendStub: ReaderBackendServicing {
     let organization: ReaderLibraryOrganization
     let downloadURL: URL?
     let downloadURLs: [UUID: URL]
-    let readingStates: [ReaderCloudReadingState]
+    var readingStates: [ReaderCloudReadingState]
+    private var offline = false
+    func setOffline(_ value: Bool) { offline = value }
+    func replaceStates(_ states: [ReaderCloudReadingState]) { readingStates = states }
+    private(set) var uploadedStates: [ReaderCloudReadingState] = []
     private(set) var downloadCount = 0
     private(set) var lastReadingStateUploadCount = -1
     private(set) var lastRename: (id: UUID, name: String)?
@@ -600,6 +630,8 @@ private actor LibraryBackendStub: ReaderBackendServicing {
         deviceID: UUID,
         accessToken: String
     ) async throws -> [ReaderCloudReadingState] {
+        if offline { throw URLError(.notConnectedToInternet) }
+        uploadedStates = states
         lastReadingStateUploadCount = states.count
         return readingStates
     }
