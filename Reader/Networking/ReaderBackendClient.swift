@@ -1077,7 +1077,7 @@ actor ReaderBackendClient: ReaderBackendServicing {
             body: StartFileUploadBody(
                 clientFileId: upload.publicationID,
                 displayName: upload.displayName,
-                originalFilename: upload.sourceURL.lastPathComponent,
+                originalFilename: PaperDetector.uploadFilename(upload.sourceURL, mediaType: upload.mediaType),
                 mediaType: upload.mediaType,
                 byteSize: upload.byteSize,
                 sha256: upload.sha256

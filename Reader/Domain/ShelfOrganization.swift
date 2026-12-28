@@ -18,6 +18,23 @@ enum PaperDetector {
         matches(name, #"^(?:arxiv[ :_-]*)?\d{4}\.\d{4,5}(?:v\d+)?(?:\.pdf)?$"#)
     }
 
+    // Keep the human-readable display title separate from the canonical arXiv filename.
+    // A remote phone can recognize the paper before it has downloaded any PDF bytes.
+    static func arxivFilename(_ firstPage: String) -> String? {
+        let header = String(firstPage.prefix(1200))
+        guard let range = header.range(of: #"(?im)^\s*arxiv\s*:\s*\d{4}\.\d{4,5}(?:v\d+)?\b"#,
+                                       options: .regularExpression),
+              let identifier = header[range].split(separator: ":").last else { return nil }
+        return identifier.trimmingCharacters(in: .whitespacesAndNewlines) + ".pdf"
+    }
+
+    static func uploadFilename(_ url: URL, mediaType: String) -> String {
+        let fallback = url.lastPathComponent
+        guard mediaType == "application/pdf", !paperFilename(fallback),
+              let first = PDFDocument(url: url)?.page(at: 0)?.string else { return fallback }
+        return arxivFilename(first) ?? fallback
+    }
+
     static func classify(front: String, end: String, pages: Int) -> Bool {
         let start = String(front.prefix(18000))
         guard !matches(start, #"\b(?:isbn(?:-1[03])?|table of contents|library of congress cataloging)\b"#) else { return false }

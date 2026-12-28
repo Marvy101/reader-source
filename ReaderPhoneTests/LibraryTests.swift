@@ -519,3 +519,14 @@ extension LibraryTests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: restored.url(file).path))
     }
 }
+
+extension LibraryTests {
+    func testRemotePaperUsesOriginalFilenameBeforeOpening() {
+        let library = guest(URL.temporaryDirectory.appending(path: UUID().uuidString))
+        let file = ReaderLibraryFile(id: UUID(), folderID: nil, displayName: "A paper",
+            originalFilename: "2606.11893v1.pdf", mediaType: "application/pdf", byteSize: 1234,
+            sha256: nil, status: "ready")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: library.url(file).path))
+        XCTAssertTrue(library.isPaper(file))
+    }
+}

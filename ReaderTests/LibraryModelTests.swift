@@ -508,3 +508,13 @@ extension LibraryModelTests {
         XCTAssertThrowsError(try PaperLink(expected).stage(html))
     }
 }
+
+extension LibraryModelTests {
+    func testRemoteArxivFileIsRecognizableBeforeDownloading() throws {
+        let header = "arXiv:2606.11893v1 [cs.LG] 10 Jun 2026\nA research article"
+        let filename = try XCTUnwrap(PaperDetector.arxivFilename(header))
+        XCTAssertEqual(filename, "2606.11893v1.pdf")
+        XCTAssertTrue(PaperDetector.paperFilename(filename))
+        XCTAssertNil(PaperDetector.arxivFilename("A book referencing arXiv:2606.11893v1"))
+    }
+}
