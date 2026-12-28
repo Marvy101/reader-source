@@ -438,3 +438,83 @@ private actor CloudSyncBackendStub: ReaderBackendServicing {
         fileSyncs.append(upload)
     }
 }
+
+extension LibraryModelTests {
+    func testNetworkFailureLeavesLocalReaderAvailable() async throws {
+        let fixture = try makeCloudSyncFixture(bookCount: 2)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let account = ReaderAccountModel(
+            backend: ReaderBackendClient(baseURL: URL(string: "http://127.0.0.1:1")!),
+            credentialStore: CloudSyncCredentialStore(session: cloudSyncSession())
+        )
+        let model = LibraryModel(books: fixture.books)
+        model.open(fixture.books[0])
+        await model.reconcileCloudLibrary(using: account)
+        XCTAssertEqual(model.cloudBookSyncStates, Dictionary(uniqueKeysWithValues: fixture.books.map { ($0.id, .localOnly) }))
+        XCTAssertFalse(model.isReconcilingCloudLibrary)
+        XCTAssertEqual(model.openBook?.id, fixture.books[0].id)
+        account.signOut()
+        for book in model.books {
+            model.open(book)
+            XCTAssertNoThrow(try model.makeReaderSession(for: book))
+        }
+    }
+}
+
+extension LibraryModelTests {
+    func testRecentReadingPrecedesUnopenedTitlesWithoutChangingBaseOrder() {
+        let model = LibraryModel(books: testBooks)
+        let original = model.books
+        model.open(original[2])
+        model.open(original[1])
+        XCTAssertEqual(model.books(for: .everything).map(\.id),
+                       [original[1].id, original[2].id, original[0].id, original[3].id])
+        XCTAssertEqual(model.books, original)
+    }
+
+    func testResearchMarkersAreRequiredForPapers() {
+        XCTAssertTrue(PaperDetector.classify(front: "A study\nAbstract\nWe present new findings.\n1 Introduction",
+                                             end: "References", pages: 15))
+        XCTAssertTrue(PaperDetector.classify(front: "Journal of Medicine\nhttps://doi.org/10.1234/abcd",
+                                             end: "", pages: 4))
+        XCTAssertFalse(PaperDetector.classify(front: "ISBN 978-1\nAbstract\nDepartment of Biology",
+                                              end: "References", pages: 300))
+        XCTAssertFalse(PaperDetector.classify(front: "Résumé\nDepartment of Physics",
+                                              end: "References", pages: 1))
+        XCTAssertFalse(PaperDetector.classify(front: "Introduction", end: "Bibliography", pages: 250))
+        XCTAssertTrue(PaperDetector.paperFilename("2404.12345v2.pdf"))
+        XCTAssertFalse(PaperDetector.paperFilename("My Library.pdf"))
+    }
+}
+
+extension LibraryModelTests {
+    func testPaperLinkCanonicalizationAndValidation() throws {
+        let expected = "https://arxiv.org/pdf/2606.11893v1"
+        for input in [expected, " https://arxiv.org/abs/2606.11893v1\n",
+                      "https://www.arxiv.org/pdf/2606.11893v1.pdf#page=5",
+                      "https://arxiv.org/html/2606.11893v1?ref=share"] {
+            XCTAssertEqual(try PaperLink(input).url.absoluteString, expected)
+        }
+        XCTAssertEqual(try PaperLink("https://arxiv.org/abs/hep-th/9901001").url.path, "/pdf/hep-th/9901001")
+        let signed = "https://example.org/files/123?token=abc%2Bdef"
+        XCTAssertEqual(try PaperLink(signed).url.absoluteString, signed)
+        for invalid in ["", "file:///tmp/a.pdf", "https://user:pw@example.org/test.pdf",
+                        "https://arxiv.org/abs/", "https://arxiv.org/list/recent"] {
+            XCTAssertThrowsError(try PaperLink(invalid))
+        }
+        let html = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: html) }
+        try Data("<html>Sign in</html>".utf8).write(to: html)
+        XCTAssertThrowsError(try PaperLink(expected).stage(html))
+    }
+}
+
+extension LibraryModelTests {
+    func testRemoteArxivFileIsRecognizableBeforeDownloading() throws {
+        let header = "arXiv:2606.11893v1 [cs.LG] 10 Jun 2026\nA research article"
+        let filename = try XCTUnwrap(PaperDetector.arxivFilename(header))
+        XCTAssertEqual(filename, "2606.11893v1.pdf")
+        XCTAssertTrue(PaperDetector.paperFilename(filename))
+        XCTAssertNil(PaperDetector.arxivFilename("A book referencing arXiv:2606.11893v1"))
+    }
+}

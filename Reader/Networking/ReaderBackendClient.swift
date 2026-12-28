@@ -84,9 +84,14 @@ enum ReaderBackendError: LocalizedError, Equatable, Sendable {
         guard case .server(let code, _) = self else { return false }
         return code == "unauthorized" || code == "invalid_refresh_token"
     }
+
+    var isInvalidRefreshToken: Bool {
+        guard case .server(let code, _) = self else { return false }
+        return code == "invalid_refresh_token"
+    }
 }
 
-struct ReaderCloudReadingState: Equatable, Sendable {
+struct ReaderCloudReadingState: Codable, Equatable, Sendable {
     let fileID: UUID
     let locator: ReaderLocator
     let progress: Double
@@ -1072,7 +1077,7 @@ actor ReaderBackendClient: ReaderBackendServicing {
             body: StartFileUploadBody(
                 clientFileId: upload.publicationID,
                 displayName: upload.displayName,
-                originalFilename: upload.sourceURL.lastPathComponent,
+                originalFilename: PaperDetector.uploadFilename(upload.sourceURL, mediaType: upload.mediaType),
                 mediaType: upload.mediaType,
                 byteSize: upload.byteSize,
                 sha256: upload.sha256
@@ -1310,5 +1315,19 @@ actor ReaderBackendClient: ReaderBackendServicing {
         default:
             .invalidResponse
         }
+    }
+}
+
+extension ReaderBackendClient: ChatTransport {
+    func index(token: String) async throws -> ChatIndex {
+        try await get(path: "v1/chat-threads", accessToken: token)
+    }
+
+    func read(_ id: UUID, token: String) async throws -> ChatWrite {
+        try await get(path: "v1/chat-threads/\(id)", accessToken: token)
+    }
+
+    func write(_ id: UUID, value: ChatWrite, token: String) async throws -> ChatReceipt {
+        try await send(method: "PUT", path: "v1/chat-threads/\(id)", body: value, accessToken: token)
     }
 }

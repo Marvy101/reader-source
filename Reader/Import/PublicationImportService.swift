@@ -3,23 +3,6 @@ import Foundation
 import PDFKit
 import UniformTypeIdentifiers
 
-enum PublicationImportError: LocalizedError {
-    case unsupportedFormat
-    case unreadablePDF
-    case unreadableText
-
-    var errorDescription: String? {
-        switch self {
-        case .unsupportedFormat:
-            "Reader currently imports PDF, EPUB, and TXT files."
-        case .unreadablePDF:
-            "PDFKit could not open this PDF."
-        case .unreadableText:
-            "Reader could not decode this text file."
-        }
-    }
-}
-
 @MainActor
 enum PublicationImportService {
     static func importBook(
@@ -33,7 +16,7 @@ enum PublicationImportService {
             }
         }
 
-        let format = try format(for: selectedURL)
+        let format = try PublicationFormat.detect(for: selectedURL)
         let fingerprint = try FileFingerprint.sha256(of: selectedURL)
         let importedURL = try copyIntoLibrary(
             selectedURL,
@@ -54,19 +37,6 @@ enum PublicationImportService {
                 at: importedURL,
                 fingerprint: fingerprint
             )
-        }
-    }
-
-    private static func format(for url: URL) throws -> PublicationFormat {
-        switch url.pathExtension.lowercased() {
-        case "pdf":
-            .pdf
-        case "epub":
-            .epub
-        case "txt", "text":
-            .plainText
-        default:
-            throw PublicationImportError.unsupportedFormat
         }
     }
 

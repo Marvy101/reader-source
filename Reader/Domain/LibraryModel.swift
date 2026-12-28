@@ -42,6 +42,8 @@ private enum ReaderLibraryRestoreError: LocalizedError {
 @MainActor
 @Observable
 final class LibraryModel {
+    private let papers = PaperIndex()
+    private var lastRead: [UUID: Date] = [:]
     var books: [Book]
     var destination: LibraryDestination?
     var searchText = ""
@@ -57,6 +59,7 @@ final class LibraryModel {
     private(set) var isReconcilingCloudLibrary = false
     private(set) var lastCloudSyncAt: Date?
     private(set) var isSyncingReadingStates = false
+    private(set) var positionSyncPaused = false
     private(set) var hasResumeBook: Bool
     var selectedLibraryID: UUID?
     var pendingLocator: ReaderLocator?
@@ -66,6 +69,7 @@ final class LibraryModel {
     private var usesLibraryPreview = false
     @ObservationIgnored private var knowledgeCache: [UUID: ReaderBookKnowledgeSnapshot] = [:]
     @ObservationIgnored private var resumeSentenceCache: ResumeSentenceCache?
+    @ObservationIgnored private var readingStateUploadRequested = false
     @ObservationIgnored private var readingStateSyncTask: Task<Void, Never>?
     @ObservationIgnored var onBookKnowledgeAvailable: ((ReaderBookKnowledgeSnapshot) -> Void)?
     @ObservationIgnored var onBookImported: ((Book) -> Void)?
@@ -94,6 +98,10 @@ final class LibraryModel {
         } else {
             hasResumeBook = false
         }
+        if let records = try? store?.loadAllReadingRecords() {
+            for record in records { lastRead[record.publicationID] = record.state.lastOpenedAt }
+        }
+        books.forEach { inspectPaper($0) }
         reloadCollectedItems()
     }
 
@@ -125,9 +133,10 @@ final class LibraryModel {
             ? books.filter { $0.progress > 0 && $0.progress < 1 }
             : books
 
-        guard !query.isEmpty else { return booksForDestination }
+        let ordered = booksForDestination.recentFirst(lastRead)
+        guard !query.isEmpty else { return ordered }
 
-        return booksForDestination.filter { book in
+        return ordered.filter { book in
             book.title.localizedCaseInsensitiveContains(query)
                 || book.author.localizedCaseInsensitiveContains(query)
         }
@@ -139,17 +148,26 @@ final class LibraryModel {
             .max { $0.progress < $1.progress }
     }
 
+    private func inspectPaper(_ book: Book) {
+        guard let source = book.publication, source.format == .pdf else { return }
+        papers.inspect(source.sourceURL, key: source.fingerprint)
+    }
+
     func books(for filter: QuietLibraryFilter) -> [Book] {
-        switch filter {
+        let matches = switch filter {
         case .everything:
             books
         case .reading:
             books.filter { $0.progress > 0 && $0.progress < 0.995 }
         case .papers:
-            books.filter { $0.publication?.format == .pdf }
+            books.filter { book in
+                guard let source = book.publication, source.format == .pdf else { return false }
+                return papers.contains(source.fingerprint, name: book.title)
+            }
         case .finished:
             books.filter { $0.progress >= 0.995 }
         }
+        return matches.recentFirst(lastRead)
     }
 
     func books(
@@ -243,8 +261,9 @@ final class LibraryModel {
         try await account.saveLibraryFileOrder(orderedFileIDs)
     }
 
-    func synchronizeLibraries(using account: ReaderAccountModel) async {
-        guard !usesLibraryPreview, !isRefreshingLibraries else { return }
+    @discardableResult
+    func synchronizeLibraries(using account: ReaderAccountModel) async -> Bool {
+        guard !usesLibraryPreview, !isRefreshingLibraries else { return false }
         isRefreshingLibraries = true
         defer { isRefreshingLibraries = false }
         do {
@@ -262,8 +281,9 @@ final class LibraryModel {
             {
                 self.selectedLibraryID = nil
             }
+            return true
         } catch {
-            // Library organization is optional UI state. Local reading stays available offline.
+            return false
         }
     }
 
@@ -286,8 +306,9 @@ final class LibraryModel {
             }
         }
         let orderedBooks = orderedFingerprints.compactMap { booksByFingerprint[$0] }
-        let orderedBookIDs = Set(orderedBooks.map(\.id))
-        books = orderedBooks + books.filter { !orderedBookIDs.contains($0.id) }
+        var orderedBookIDs = Set<UUID>()
+        let uniqueBooks = orderedBooks.filter { orderedBookIDs.insert($0.id).inserted }
+        books = uniqueBooks + books.filter { !orderedBookIDs.contains($0.id) }
         try? store?.saveBookOrder(books.map(\.id))
     }
 
@@ -330,6 +351,7 @@ final class LibraryModel {
     }
 
     func resetCloudSyncStatus() {
+        positionSyncPaused = false
         cloudReconciliationRequested = false
         isReconcilingCloudLibrary = false
         lastCloudSyncAt = nil
@@ -341,7 +363,8 @@ final class LibraryModel {
     private func performCloudReconciliation(
         using account: ReaderAccountModel
     ) async {
-        await synchronizeLibraries(using: account)
+        // Don't extract text or start two requests per book during an outage.
+        guard await synchronizeLibraries(using: account) else { return }
         let syncableBooks = books.filter { $0.publication != nil }
         guard !syncableBooks.isEmpty else {
             lastCloudSyncAt = .now
@@ -412,18 +435,24 @@ final class LibraryModel {
         }
     }
 
-    func synchronizeReadingStates(using account: ReaderAccountModel) async {
-        guard
-            !usesLibraryPreview,
-            !isSyncingReadingStates,
-            let store,
-            account.isAuthenticated
-        else { return }
+    func synchronizeReadingStates(using account: ReaderAccountModel, pullOnly: Bool = false) async {
+        guard !usesLibraryPreview, let store, account.isAuthenticated else { return }
+        if isSyncingReadingStates {
+            if !pullOnly { readingStateUploadRequested = true }
+            return
+        }
         isSyncingReadingStates = true
-        defer { isSyncingReadingStates = false }
+        defer {
+            isSyncingReadingStates = false
+            if readingStateUploadRequested {
+                readingStateUploadRequested = false
+                scheduleReadingStateSynchronization(using: account)
+            }
+        }
 
         do {
-            let localRecords = try store.loadAllReadingRecords()
+            let owner = account.session?.user.id
+            let localRecords = pullOnly && !positionSyncPaused ? [] : try store.loadAllReadingRecords()
             let localStates = localRecords.compactMap { record -> ReaderCloudReadingState? in
                 guard
                     let locator = record.state.locator,
@@ -439,8 +468,11 @@ final class LibraryModel {
                 )
             }
             let remoteStates = try await account.syncReadingStates(localStates)
+            guard owner == account.session?.user.id else { return }
             let remoteRecords = remoteStates.compactMap { state -> StoredReadingRecord? in
-                guard let publicationID = localPublicationID(for: state.fileID) else {
+                guard let publicationID = localPublicationID(for: state.fileID) ?? books.first(where: {
+                    $0.publication?.fingerprint == state.locator.publicationFingerprint
+                })?.id else {
                     return nil
                 }
                 return StoredReadingRecord(
@@ -453,21 +485,25 @@ final class LibraryModel {
                     )
                 )
             }
-            let applied = try store.mergeSyncedReadingRecords(remoteRecords)
+            let latest = Dictionary(remoteRecords.map { ($0.publicationID, $0) },
+                                    uniquingKeysWith: { $0.state.updatedAt > $1.state.updatedAt ? $0 : $1 })
+            let applied = try store.mergeSyncedReadingRecords(Array(latest.values))
+            positionSyncPaused = false
             for record in applied {
+                lastRead[record.publicationID] = record.state.lastOpenedAt
                 updateProgress(record.state.progress, for: record.publicationID)
                 readerSessions[record.publicationID]?.session?
                     .applySyncedReadingState(record.state)
             }
         } catch {
-            // Reading-state sync is opportunistic. The local checkpoint stays authoritative offline.
+            if !Task.isCancelled && account.isAuthenticated { positionSyncPaused = true }
         }
     }
 
     func scheduleReadingStateSynchronization(using account: ReaderAccountModel) {
         readingStateSyncTask?.cancel()
         readingStateSyncTask = Task { [weak self, weak account] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .milliseconds(600))
             guard !Task.isCancelled, let self, let account else { return }
             self.readingStateSyncTask = nil
             await self.synchronizeReadingStates(using: account)
@@ -529,6 +565,7 @@ final class LibraryModel {
                 )
                 try store.saveImportedBook(restoredBook)
                 books.append(restoredBook)
+                inspectPaper(restoredBook)
                 localIDs.insert(restoredBook.id)
                 localFingerprints.insert(expectedFingerprint)
                 restoredAnyBook = true
@@ -816,6 +853,9 @@ final class LibraryModel {
 
     func open(_ book: Book) {
         openBook = book
+        let now = Date.now
+        lastRead[book.id] = now
+        try? store?.markReopened(book.id, at: now)
     }
 
     func open(_ book: Book, at locator: ReaderLocator) {
@@ -847,6 +887,7 @@ final class LibraryModel {
                 }
                 try store?.saveImportedBook(book)
                 books.append(book)
+                inspectPaper(book)
                 cloudBookSyncStates[book.id] = .localOnly
                 importedBooks.append(book)
                 onBookImported?(book)
@@ -877,7 +918,10 @@ final class LibraryModel {
         session.onProgressChanged = { [weak self] progress in
             self?.updateProgress(progress, for: book.id)
         }
-        session.onReadingStateChanged = readingStateChanged
+        session.onReadingStateChanged = { [weak self] in
+            self?.lastRead[book.id] = .now
+            readingStateChanged?()
+        }
         session.onAnnotationsChanged = { [weak self, weak session] annotation in
             guard let self else { return }
             let knowledge = session?.bookKnowledgeSnapshot()

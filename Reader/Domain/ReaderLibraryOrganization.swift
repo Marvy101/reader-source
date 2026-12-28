@@ -119,3 +119,27 @@ extension Array where Element == ReaderLibraryFolder {
         return names.joined(separator: " / ")
     }
 }
+
+extension Array where Element == ReaderLibraryFile {
+    /// Preserve shelf order while choosing the most recently updated copy of identical bytes.
+    func uniqueEditions(places: [UUID: ReaderCloudReadingState]) -> [Element] {
+        var indices: [String: Int] = [:]
+        var result: [Element] = []
+        for file in self {
+            guard let digest = file.sha256, !digest.isEmpty else {
+                result.append(file)
+                continue
+            }
+            if let index = indices[digest] {
+                let previous = places[result[index].id]?.updatedAt ?? .distantPast
+                if let updated = places[file.id]?.updatedAt, updated > previous {
+                    result[index] = file
+                }
+            } else {
+                indices[digest] = result.count
+                result.append(file)
+            }
+        }
+        return result
+    }
+}

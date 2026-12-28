@@ -52,6 +52,9 @@ import {
   signUpSchema,
   startKnowledgeIngestionSchema,
   syncReadingStatesSchema,
+  threadID,
+  threadWriteSchema,
+  syncMarksSchema,
   updateFileSchema,
   updateFolderSchema,
   reorderLibraryFilesSchema,
@@ -525,7 +528,7 @@ app.post("/v1/ai/respond", async (context) => {
     const response = await generateReaderResponse(body.data);
     return context.json({ response });
   } catch (error) {
-    console.error("AI Gateway request failed", {
+    console.error("Reader AI request failed", {
       error,
       requestId: context.get("requestId"),
       userId: context.get("user").id,
@@ -1247,6 +1250,66 @@ app.delete("/v1/files/:fileId", async (context) => {
   if (deleteError) throw deleteError;
 
   return context.body(null, 204);
+});
+
+app.post("/v1/annotations/sync", async (context) => {
+  const body = await validatedBody(context, syncMarksSchema);
+  if (!body.success) return body.response;
+  const client = context.get("userClient");
+  if (body.data.annotations.length) {
+    const { error } = await client.rpc("merge_reader_marks", { marks: body.data.annotations });
+    if (error) throw error;
+  }
+  const annotations = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await client.from("reader_marks")
+      .select("mark").order("id").range(offset, offset + 499);
+    if (error) throw error;
+    annotations.push(...data.map(row => row.mark));
+    if (data.length < 500) break;
+  }
+  return context.json({ annotations }, 200, { "Cache-Control": "private, no-store" });
+});
+
+// A revision mismatch requires the client to merge before retrying.
+app.get("/v1/chat-threads", async (context) => {
+  const client = context.get("userClient");
+  const threads = [];
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await client.from("reader_chat_threads")
+      .select("id,revision").order("id").range(offset, offset + 499);
+    if (error) throw error;
+    threads.push(...data);
+    if (data.length < 500) break;
+  }
+  return context.json({ threads }, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.get("/v1/chat-threads/:id", async (context) => {
+  const id = context.req.param("id");
+  if (!threadID.safeParse(id).success) return context.body(null, 400);
+  const { data, error } = await context.get("userClient").from("reader_chat_threads")
+    .select("id,revision,updated,snapshot").eq("id", id).maybeSingle();
+  if (error) throw error;
+  if (!data) return context.body(null, 404);
+  return context.json(data, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.put("/v1/chat-threads/:id", async (context) => {
+  const id = context.req.param("id");
+  if (!threadID.safeParse(id).success) return context.body(null, 400);
+  const input = await validatedBody(context, threadWriteSchema);
+  if (!input.success) return input.response;
+  const { revision, updated, snapshot } = input.data;
+  const client = context.get("userClient").from("reader_chat_threads");
+  const changes = { revision: revision + 1, updated, snapshot };
+  const write = revision === 0
+    ? client.insert({ ...changes, user_id: context.get("user").id, id })
+    : client.update(changes).eq("id", id).eq("revision", revision);
+  const { data, error } = await write.select("revision").maybeSingle();
+  if (error && error.code !== "23505") throw error;
+  if (!data) return context.json({ conflict: true, revision: 0 });
+  return context.json({ conflict: false, revision: data.revision });
 });
 
 app.post("/v1/reading-states/sync", async (context) => {

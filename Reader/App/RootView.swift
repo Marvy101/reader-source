@@ -6,6 +6,7 @@ struct RootView: View {
     @Bindable var model: LibraryModel
     @Bindable var account: ReaderAccountModel
 
+    @State private var addingPaper = false
     @State private var workspace: WorkspaceModel
     @State private var quietState: QuietReaderState
     @State private var toast = QuietToastCenter()
@@ -37,18 +38,26 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if account.isAuthenticated {
+            if account.isAuthenticated || quietState.screen != .account {
                 authenticatedContent
                     .transition(.opacity)
             } else {
-                ReaderAuthenticationView(account: account)
-                    .transition(.opacity)
+                VStack {
+                    Button("Back to library") { quietState.show(.library) }.padding()
+                    ReaderAuthenticationView(account: account)
+                }
             }
         }
         .background(QuietReaderColor.paper)
         .animation(QuietReaderMotion.screen, value: account.isAuthenticated)
         .animation(QuietReaderMotion.screen, value: quietState.screen)
         .overlay { QuietToastOverlay(center: toast) }
+        .sheet(isPresented: $addingPaper) {
+            PaperLinkSheet(signedIn: account.isAuthenticated) { file in
+                defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+                importFiles(.success([file]))
+            }
+        }
         .onChange(of: model.showImporter) { _, isPresented in
             guard isPresented else { return }
             model.showImporter = false
@@ -81,17 +90,16 @@ struct RootView: View {
         )
         .onChange(of: account.isAuthenticated) { _, authenticated in
             if authenticated {
-                quietState.screen = model.hasResumeBook ? .launch : .library
-                reconcileCloudLibrary()
+                if quietState.screen == .account { quietState.show(.library) }
             } else {
-                workspace.reset()
-                model.closeReader()
+                workspace.closeChats()
                 model.resetCloudSyncStatus()
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            guard phase == .active else { return }
-            reconcileCloudLibrary()
+            guard account.isAuthenticated else { return }
+            Task { await model.synchronizeReadingStates(using: account) }
+            if phase == .active { reconcileCloudLibrary() }
         }
         .onAppear {
             model.onBookImported = { book in
@@ -104,10 +112,12 @@ struct RootView: View {
                     synchronizeBookWithCloud(book, snapshot: snapshot)
                 }
             }
+            workspace.onChatChanged = { [weak account] id, snapshot in
+                account?.chats.record(id, snapshot)
+            }
             workspace.onConversationCompleted = { conversation in
                 model.recordConversation(conversation)
             }
-            reconcileCloudLibrary()
         }
         .task(id: quietState.searchQuery) {
             guard quietState.screen == .search else { return }
@@ -143,6 +153,31 @@ struct RootView: View {
                 return
             } catch {
                 catalogResults = []
+            }
+        }
+        .onChange(of: account.chats.paused) { wasPaused, paused in
+            if wasPaused && !paused {
+                Task {
+                    await model.reconcileCloudLibrary(using: account)
+                    await model.synchronizeReadingStates(using: account)
+                    await model.synchronizeAnnotations(using: account)
+                }
+            }
+        }
+        .onChange(of: account.chats.threads, initial: true) { _, chats in
+            workspace.receive(chats)
+        }
+        .task(id: account.session?.user.id) { await account.followChats() }
+        .task(id: account.session?.user.id) {
+            guard account.isAuthenticated else { return }
+            var lastShelfRefresh = Date.now
+            while !Task.isCancelled {
+                if scenePhase == .active, Date.now.timeIntervalSince(lastShelfRefresh) >= 30 {
+                    lastShelfRefresh = .now
+                    await model.synchronizeLibraries(using: account)
+                }
+                await model.synchronizeReadingStates(using: account, pullOnly: true)
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
             }
         }
         .task(id: account.session?.user.id) {
@@ -183,7 +218,7 @@ struct RootView: View {
 
         case .ai:
             collectionShell(selection: .ai) {
-                QuietAIListScreen(conversations: model.conversations) { conversation in
+                QuietAIListScreen(conversations: chatHistory) { conversation in
                     openConversation(conversation)
                 }
             }
@@ -205,7 +240,7 @@ struct RootView: View {
             QuietAccountScreen(
                 account: account,
                 books: model.books,
-                syncMessage: model.cloudSyncMessage,
+                syncMessage: account.chats.paused ? "chat sync paused · saved chats available offline" : model.cloudSyncMessage,
                 openLibrary: closeWorkspace,
                 openType: { quietState.show(.type) },
                 signOut: {
@@ -248,7 +283,7 @@ struct RootView: View {
                 )
             } else {
                 collectionShell(selection: .ai) {
-                    QuietAIListScreen(conversations: model.conversations) { conversation in
+                    QuietAIListScreen(conversations: chatHistory) { conversation in
                         openConversation(conversation)
                     }
                 }
@@ -273,6 +308,7 @@ struct RootView: View {
             openBook: openBook,
             search: { quietState.show(.search) },
             importBooks: { model.showImporter = true },
+            importLink: { addingPaper = true },
             importDroppedBooks: { urls in
                 importFiles(.success(urls))
                 return true
@@ -370,6 +406,8 @@ struct RootView: View {
             QuietReaderMenuColumn(
                 selection: selection,
                 mark: account.accountMark,
+                syncHint: !account.isAuthenticated ? "sign in to sync" :
+                    (model.positionSyncPaused ? "sync paused" : nil),
                 select: selectMenu,
                 openAccount: { quietState.show(.account) }
             )
@@ -399,7 +437,6 @@ struct RootView: View {
         model.open(book)
         workspace.activateBook(book)
         quietState.show(.reading)
-        synchronizeBookWithCloud(book)
     }
 
     private func reconcileCloudLibrary() {
@@ -479,7 +516,35 @@ struct RootView: View {
         }
     }
 
+    private var chatHistory: [ReaderConversation] {
+        let threads = account.chats.threads
+        let answers = Set(threads.flatMap { $0.snapshot.messages }.filter { $0.role == .assistant }.map(\.text))
+        let ids = Set(threads.map(\.id))
+        let legacy = model.conversations.filter { !ids.contains($0.id) && !answers.contains($0.answer) }
+        let shared = threads.map { thread in
+            let source = thread.snapshot.source
+            return ReaderConversation(id: thread.id, publicationID: source?.publicationID,
+                publicationTitle: source?.publicationTitle ?? "Chat",
+                question: thread.snapshot.messages.first?.text ?? "Chat",
+                answer: thread.snapshot.messages.last?.text ?? "",
+                locator: source?.selection.locator, createdAt: thread.updated)
+        }
+        return (shared + legacy).sorted { $0.createdAt > $1.createdAt }
+    }
+
     private func openConversation(_ conversation: ReaderConversation) {
+        if let chat = account.chats.threads.first(where: { $0.id == conversation.id }),
+           let book = model.books.first(where: {
+               $0.publication?.fingerprint != nil && $0.publication?.fingerprint == conversation.locator?.publicationFingerprint
+           }) ?? model.openBook ?? model.currentBook ?? model.books.first {
+            if model.openBook?.id != book.id {
+                model.open(book)
+                workspace.activateBook(book)
+            }
+            workspace.resume(chat)
+            quietState.show(.reading)
+            return
+        }
         activeConversation = conversation
         quietState.show(.ask)
     }

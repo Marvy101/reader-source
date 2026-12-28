@@ -298,3 +298,129 @@ struct ReaderTextIndex: Sendable {
         return String(text[start..<end])
     }
 }
+
+extension ReaderTextIndex {
+    func knowledge(
+        id: UUID, title: String, author: String, format: PublicationFormat,
+        progress: Double, page: Int?, annotations: [ReaderAnnotation]
+    ) -> ReaderBookKnowledgeSnapshot? {
+        let chunks = self.chunks.filter {
+            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !chunks.isEmpty else { return nil }
+        let normalizedChunks = chunks.enumerated().flatMap { sourceIndex, chunk in
+            Self.knowledgeSlices(
+                chunk: chunk,
+                sourceIndex: sourceIndex,
+                sourceCount: chunks.count
+            )
+        }
+        return ReaderBookKnowledgeSnapshot(
+            publicationID: id,
+            title: title,
+            author: author,
+            format: format,
+            fingerprint: publicationFingerprint,
+            currentProgression: min(max(progress, 0), 1),
+            currentPageNumber: page,
+            chunks: normalizedChunks.enumerated().map { index, chunk in
+                ReaderBookKnowledgeSnapshot.Chunk(
+                    ordinal: index,
+                    resourceId: chunk.resourceID,
+                    resourceTitle: chunk.title,
+                    text: chunk.text,
+                    positionStart: chunk.positionStart,
+                    positionEnd: chunk.positionEnd,
+                    progressionStart: chunk.progressionStart,
+                    progressionEnd: chunk.progressionEnd
+                )
+            },
+            annotations: annotations.map { annotation in
+                ReaderBookKnowledgeSnapshot.Annotation(
+                    id: annotation.id,
+                    selectedText: annotation.selectedText,
+                    note: annotation.note,
+                    resourceId: annotation.locator.resourceID,
+                    position: annotation.locator.position,
+                    progression: annotation.locator.progression,
+                    locator: annotation.locator,
+                    createdAt: annotation.createdAt
+                )
+            }
+        )
+    }
+
+    private struct KnowledgeSlice {
+        let resourceID: String
+        let title: String?
+        let text: String
+        let positionStart: Int
+        let positionEnd: Int
+        let progressionStart: Double
+        let progressionEnd: Double
+    }
+
+    private static func knowledgeSlices(
+        chunk: PublicationTextChunk,
+        sourceIndex: Int,
+        sourceCount: Int,
+        maximumCharacters: Int = 6_000,
+        overlap: Int = 250
+    ) -> [KnowledgeSlice] {
+        let sourceLength = chunk.text.count
+        guard sourceLength > 0 else { return [] }
+        let denominator = Double(max(sourceCount, 1))
+        var slices: [KnowledgeSlice] = []
+        var start = 0
+
+        while start < sourceLength {
+            var end = min(start + maximumCharacters, sourceLength)
+            if end < sourceLength {
+                let candidateStart = chunk.text.index(
+                    chunk.text.startIndex,
+                    offsetBy: start
+                )
+                let candidateEnd = chunk.text.index(
+                    chunk.text.startIndex,
+                    offsetBy: end
+                )
+                let window = chunk.text[candidateStart..<candidateEnd]
+                if let boundary = window.lastIndex(where: { $0.isWhitespace }) {
+                    let boundaryOffset = chunk.text.distance(
+                        from: chunk.text.startIndex,
+                        to: boundary
+                    )
+                    if boundaryOffset > start + maximumCharacters / 2 {
+                        end = boundaryOffset
+                    }
+                }
+            }
+            let lower = chunk.text.index(chunk.text.startIndex, offsetBy: start)
+            let upper = chunk.text.index(chunk.text.startIndex, offsetBy: end)
+            let text = String(chunk.text[lower..<upper])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty {
+                let startProgress = (
+                    Double(sourceIndex) + Double(start) / Double(sourceLength)
+                ) / denominator
+                let endProgress = (
+                    Double(sourceIndex) + Double(end) / Double(sourceLength)
+                ) / denominator
+                slices.append(
+                    KnowledgeSlice(
+                        resourceID: chunk.resourceID,
+                        title: chunk.title,
+                        text: text,
+                        positionStart: start,
+                        positionEnd: end,
+                        progressionStart: min(max(startProgress, 0), 1),
+                        progressionEnd: min(max(endProgress, 0), 1)
+                    )
+                )
+            }
+            guard end < sourceLength else { break }
+            start = max(end - overlap, start + 1)
+        }
+        return slices
+    }
+}

@@ -287,3 +287,35 @@ export const highlightQuestionSchema = z.object({
   publication: publicationSchema,
   selection: selectionSchema,
 });
+
+const threadMessage = z.object({
+  id: z.string().uuid(),
+  role: z.union([z.object({ reader: z.object({}) }), z.object({ assistant: z.object({}) })]),
+  text: z.string(),
+}).passthrough();
+
+export const threadWriteSchema = z.object({
+  revision: z.number().int().nonnegative().max(2147483646),
+  updated: z.number().finite(),
+  snapshot: z.object({
+    messages: z.array(threadMessage).min(1),
+    draftQuestion: z.literal(""),
+  }).passthrough().refine(
+    value => Buffer.byteLength(JSON.stringify(value)) <= 3800000,
+    "Chat exceeds the sync size limit",
+  ),
+}).strict();
+export const threadID = z.string().uuid();
+
+export const syncMarksSchema = z.object({
+  annotations: z.array(z.object({
+    id: z.string().uuid(),
+    publicationFingerprint: z.string().min(1).max(256),
+    locator: readingStateSchema.shape.locator,
+    selectedText: z.string(),
+    note: z.string().nullish(),
+    highlightColor: z.enum(["lemon", "petal", "ember", "aqua", "moss"]),
+    createdAt: readingStateSchema.shape.updatedAt,
+    updatedAt: readingStateSchema.shape.updatedAt,
+  })).max(500),
+}).strict();

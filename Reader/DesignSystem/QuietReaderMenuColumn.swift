@@ -13,6 +13,7 @@ enum QuietReaderMenuItem: String, CaseIterable, Hashable, Sendable {
 struct QuietReaderMenuColumn: View {
     let selection: QuietReaderMenuItem
     let mark: QuietAccountMark
+    var syncHint: String? = nil
     let select: (QuietReaderMenuItem) -> Void
     let openAccount: () -> Void
 
@@ -33,14 +34,19 @@ struct QuietReaderMenuColumn: View {
             .padding(.top, QuietReaderMetric.menuTop)
 
             Button(action: openAccount) {
-                QuietAccountMarkView(mark: mark, size: 28)
-                    .opacity(0.85)
+                VStack(alignment: .leading, spacing: 6) {
+                    QuietAccountMarkView(mark: mark, size: 28).opacity(0.85)
+                    if let syncHint {
+                        Text(syncHint).font(QuietReaderTypography.appVoice(size: 12))
+                            .foregroundStyle(QuietReaderColor.voice)
+                    }
+                }
             }
             .buttonStyle(.plain)
             .padding(.leading, QuietReaderMetric.windowHorizontalMargin)
             .padding(.bottom, QuietReaderMetric.menuAccountBottom)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            .accessibilityLabel("account")
+            .accessibilityLabel(syncHint ?? "account")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.container, edges: .top)

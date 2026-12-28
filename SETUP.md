@@ -10,10 +10,11 @@ sync, reading-state sync, catalog services, and AI features.
 - Xcode 16 or later
 - Node.js 24 for the optional backend
 - A Supabase project and a Vercel project for cloud features
-- An AI Gateway API key only for AI requests made outside Vercel
+- An OpenAI API key for the default reading assistant
+- A Vercel AI Gateway key for local conversation title generation
 
 Do not put secrets in Swift files, `project.yml`, Git, or any variable prefixed
-for client exposure. `SUPABASE_SECRET_KEY` and `AI_GATEWAY_API_KEY` belong only
+for client exposure. `SUPABASE_SECRET_KEY`, `OPENAI_API_KEY` and `AI_GATEWAY_API_KEY` belong only
 in the backend environment.
 
 ## Run the local app
@@ -27,6 +28,17 @@ make reader-test DERIVED_DATA_PATH=/tmp/reader-derived-data
 Local import, reading, search, highlights, notes, and saved conversations work
 without the backend. Account and AI actions will not work until the app points
 at a configured backend.
+
+## Run on iPhone
+
+Select the `ReaderPhone` scheme in the same project and choose an iOS 18
+or newer simulator. For a physical phone, select your development team and
+a unique bundle identifier in Signing & Capabilities. Set `READER_BACKEND_URL`
+for both targets to the same HTTPS deployment for cross-device sync.
+The default loopback URL on a physical phone points to the phone itself.
+
+Existing backends need the migrations for `reader_chat_threads` and
+`reader_marks` before deploying the updated routes.
 
 ## Create the Supabase project
 
@@ -94,12 +106,13 @@ Development, Preview, and Production:
 | `SUPABASE_URL` | Yes | Supabase Project URL |
 | `SUPABASE_PUBLISHABLE_KEY` | Yes | Supabase publishable key or legacy `anon` key |
 | `SUPABASE_SECRET_KEY` | Yes | Supabase secret key or legacy `service_role` key; mark sensitive |
-| `AI_GATEWAY_MODEL` | No | Defaults to `openai/gpt-5-mini` |
+| `OPENAI_API_KEY` | Default AI answers | Server-side OpenAI API key |
+| `AI_GATEWAY_MODEL` | No | Reading model override, defaults to `chat-latest` |
 | `GOOGLE_BOOKS_API_KEY` | No | Enables Google Books fallback results |
 | `AI_GATEWAY_API_KEY` | Local only | AI Gateway key for requests outside Vercel |
 
 There is no general “Vercel API key” inside Reader. `vercel login` authorizes
-the deployment CLI. AI calls use `AI_GATEWAY_API_KEY` during local development.
+the deployment CLI. Local title generation uses `AI_GATEWAY_API_KEY`.
 Create it in the Vercel AI Gateway API Keys page and place it in
 `Backend/.env.local`, never in source control:
 
@@ -109,7 +122,7 @@ cp Backend/.env.example Backend/.env.local
 
 Fill in `Backend/.env.local` for local development. Vercel deployments receive
 `VERCEL_OIDC_TOKEN` automatically, so they do not need a stored
-`AI_GATEWAY_API_KEY`. The backend's AI SDK uses that Vercel identity.
+`AI_GATEWAY_API_KEY`. The default reading assistant still requires `OPENAI_API_KEY`.
 
 Run checks and start the backend locally:
 

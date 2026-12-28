@@ -184,7 +184,7 @@ final class QuietReaderIntegrationTests: XCTestCase {
 
         XCTAssertEqual(imported.count, 2)
         XCTAssertEqual(Set(imported.map(\.formatLabel)), Set(["TXT", "PDF"]))
-        XCTAssertEqual(model.books(for: .papers).count, 1)
+        XCTAssertTrue(model.books(for: .papers).isEmpty, "An image-only PDF is not evidence of a paper")
         XCTAssertFalse(model.searchAll("hardest").isEmpty)
         XCTAssertTrue(
             imported.compactMap { $0.publication?.coverURL }.allSatisfy {
